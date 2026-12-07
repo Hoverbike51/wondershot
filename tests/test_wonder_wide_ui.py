@@ -101,6 +101,30 @@ def main():
                            "blyt/Pause.bflyt"))
     assert missing == ["Pause/N_Left"] and "UW_N_Left" not in got and "UW_N_Right" in got
 
+    # a screen capture and the picture of it take the same width: any difference stretches the picture
+    wipe = layout([pane(b"pan1", "RootPane", width=1920.0), start, pane(b"pan1", "N_Cap", width=1920.0),
+                   pane(b"pic1", "P_CapUse", width=1920.0), pane(b"pan1", "N_CapSmall", width=900.0), end])
+    del missing[:]
+    got = read(only_layout(ui.patch_archive("WipeCourseIn", sarc("blyt/WipeCourseIn.bflyt", wipe), 43 / 18, 12 / 5, []),
+                           "blyt/WipeCourseIn.bflyt"))
+    assert got["N_Cap"][1] == got["P_CapUse"][1] == got["canvas"] == 2580.0 and got["N_CapSmall"][1] == 900.0
+
+    # a screen-wide scissor spans the new canvas by its parent's scale; its own width (animated) and its
+    # contents' size and place stay
+    card = layout([pane(b"pan1", "RootPane", width=1920.0), start, pane(b"scr1", "S_All", x=960.0, width=1920.0),
+                   start, pane(b"pan1", "N_BG", x=-960.0), end, end])
+    out = only_layout(ui.patch_archive("Card", sarc("blyt/Card.bflyt", card), 32 / 9, 32 / 9, []), "blyt/Card.bflyt")
+    got = read(out)
+    scales = {ui.pane_name(out, at): struct.unpack_from("<f", out, at + 0x44)[0]
+              for at, tag, _ in ui.sections(out) if tag in ui.PANE_TAGS}
+    assert got["S_All"] == (960.0, 1920.0) and scales["UWS_S_All"] == 2.0 and scales["UWI_S_All"] == 0.5
+    outer, inner = scales["UWS_S_All"], scales["UWI_S_All"]
+    assert outer * (got["S_All"][0] + got["UWI_S_All"][0] + inner * got["N_BG"][0]) == 0.0, "N_BG stays in the middle"
+    names = [ui.pane_name(out, at) if tag in ui.PANE_TAGS else tag.decode() for at, tag, _ in ui.sections(out)]
+    assert names[names.index("UWS_S_All"):][:9] == ["UWS_S_All", "pas1", "S_All", "pas1", "UWI_S_All", "pas1",
+                                                    "N_BG", "pae1", "pae1"]
+    assert len(list(ui.sections(out))) == struct.unpack_from("<H", out, 0x10)[0]
+
     # both variants and the size table, from a folder
     with tempfile.TemporaryDirectory(prefix="wide-ui-") as tmp:
         romfs, target = Path(tmp) / "romfs", Path(tmp) / "wide_ui"

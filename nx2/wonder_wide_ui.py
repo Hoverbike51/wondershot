@@ -1,10 +1,12 @@
 """Wonder's UI for screens wider than 16:9, made from the player's own layout files.
 
-Three changes to each Switch 2 Edition layout:
+Changes to each Switch 2 Edition layout:
 
 - its canvas (the lyt1 size the game builds the UI's projection from) takes the screen's width, so
   nothing is stretched;
 - backgrounds, bars, fades and wipes that span the 16:9 canvas are made as wide as the new one;
+- a screen capture (wipes, zooms, blurred backdrops) takes the whole canvas and is shown at the same size;
+- a scissor that spans the 16:9 canvas (the course card, banners) clips at the new one's edges;
 - what sits at a side of the screen gets a parent pane that moves it out to that side. A parent,
   not the pane's own position, because animations write the position.
 
@@ -29,7 +31,7 @@ SUFFIX = ".Nin_Ounce_NVN2.blarc.zs"
 # the canvas takes the middle one, the backgrounds the widest.
 VARIANTS = {"21x9": (43 / 18, 12 / 5), "32x9": (32 / 9, 32 / 9)}
 STAMP = "version.txt"
-VERSION = "1"
+VERSION = "2"
 
 _HF = ("P_Header", "P_ColorLineH01", "P_ColorLineH02", "P_ColorLineH03", "P_Footer")
 _RESULT_BARS = tuple("P_ColorLine%s%02d" % (side, i) for side in "HF" for i in range(1, 5)) + \
@@ -129,7 +131,8 @@ ANCHOR = {
     "CharacterSelect": _ZIGZAG,
     "CourseList": _ZIGZAG + (("L_GrandWorldMapBtn", 1),),
     "KakashiCollection": _ZIGZAG,
-    "CourseIn": (("L_BadgeReccomend", -1),),
+    # (the card's title ends up where the one over the course is, CourseInCourseName)
+    "CourseIn": (("L_BadgeReccomend", -1), ("S_CourseName", -1), ("S_TrainingConditionName", -1)),
     "CourseInCourseName": (("N_Pos", -1),),
     "TalkFlowerCutIn": (("N_Anchor00", 1), ("N_Anchor01", -1), ("N_Anchor02", 1), ("N_Anchor03", -1)),
     "Result": (("N_FlashA", -1), ("N_FlashB", 1)),
@@ -208,7 +211,20 @@ def widen_canvas(layout, canvas):
     return False
 
 
-def widen_panes(name, layout, factor, missing):
+def widen_captures(layout, scale):
+    """A screen capture: a plain N_...Cap... pane says what is photographed, a picture of the same size shows it.
+    Both take the canvas's width by the same amount, or the picture is stretched. Returns their names."""
+    panes = [(at, tag, pane_name(layout, at), struct.unpack_from("<f", layout, at + 0x4C)[0])
+             for at, tag, _ in sections(layout) if tag in (b"pan1", b"pic1")]
+    wide = [(at, tag, name, width) for at, tag, name, width in panes if "Cap" in name and width >= 1900.0]
+    if not any(tag == b"pan1" and name.startswith("N_") for _, tag, name, _ in wide):
+        return set()
+    for at, _, _, width in wide:
+        struct.pack_into("<f", layout, at + 0x4C, width * scale)
+    return {name for _, _, name, _ in wide}
+
+
+def widen_panes(name, layout, factor, missing, done=()):
     wanted = WIDEN.get(name)
     shift = 960.0 * (factor - 1.0)
     found = set()
@@ -223,6 +239,8 @@ def widen_panes(name, layout, factor, missing):
         elif pane not in wanted:
             continue
         found.add(pane)
+        if pane in done:
+            continue
         struct.pack_into("<f", layout, at + 0x4C, width * factor)
         # a pane held by its left or right edge moves half the added width, so both sides stay covered
         origin = layout[at + 9] & 3
@@ -259,36 +277,68 @@ def in_alignment(layout, table, index):
     return bool(parents) and parents[-1] == b"ali1"
 
 
+def children_end(table, i):
+    """(the index after the pane at table[i] and its user data, the index after its whole subtree)"""
+    j = i + 1
+    if j < len(table) and table[j][1] == b"usd1":
+        j += 1
+    first = j
+    if j < len(table) and table[j][1] == b"pas1":
+        depth = 0
+        while j < len(table):
+            depth += {b"pas1": 1, b"pae1": -1}.get(table[j][1], 0)
+            j += 1
+            if not depth:
+                break
+    return first, j
+
+
+def wrap(out, start, end, name, x, scale_x):
+    """Puts the sections in out[start:end] under a new pane at (x, 0), scaled across by scale_x."""
+    root = next((at, size) for at, tag, size in sections(out) if tag == b"pan1" and pane_name(out, at) == "RootPane")
+    parent = bytearray(out[root[0]:root[0] + root[1]])   # the root pane's format
+    parent[0xC:0x24] = name.encode().ljust(24, b"\0")[:24]
+    struct.pack_into("<fff", parent, 0x2C, x, 0.0, 0.0)
+    struct.pack_into("<fff", parent, 0x38, 0.0, 0.0, 0.0)
+    struct.pack_into("<ff", parent, 0x44, scale_x, 1.0)
+    out[start:end] = parent + b"pas1" + struct.pack("<I", 8) + out[start:end] + b"pae1" + struct.pack("<I", 8)
+    struct.pack_into("<I", out, 0xC, len(out))
+    struct.pack_into("<H", out, 0x10, struct.unpack_from("<H", out, 0x10)[0] + 3)
+
+
+def widen_scissors(layout, scale):
+    """A screen-wide scissor is scaled to the canvas by a parent, so that the size its animations write still counts
+    (the course card wipes off by its width). A pane inside takes the scale off its contents again."""
+    out = bytearray(layout)
+    names = [pane_name(out, at) for at, tag, _ in sections(out) if tag == b"scr1"
+             and struct.unpack_from("<f", out, at + 0x4C)[0] >= 1900.0
+             and pane_name(out, at).startswith(("S_All", "S_BG"))]
+    for name in names:
+        table = list(sections(out))
+        i = next(i for i, (at, tag, _) in enumerate(table) if tag == b"scr1" and pane_name(out, at) == name)
+        x = struct.unpack_from("<f", out, table[i][0] + 0x2C)[0]
+        first, end = children_end(table, i)
+        if end > first:   # inside the scissor's own pas1 ... pae1
+            start, stop = table[first][0] + table[first][2], table[end - 1][0]
+            wrap(out, start, stop, "UWI_" + name, x * (1.0 - scale) / scale, 1.0 / scale)
+        table = list(sections(out))
+        i = next(i for i, (at, tag, _) in enumerate(table) if tag == b"scr1" and pane_name(out, at) == name)
+        end = children_end(table, i)[1]
+        wrap(out, table[i][0], table[end][0] if end < len(table) else len(out), "UWS_" + name, 0.0, scale)
+    return out
+
+
 def anchor(name, layout, shift, missing):
     """Each listed pane, with its children, under a new pane moved by +-shift."""
     out = bytearray(layout)
     for target, side in ANCHOR.get(name, ()):
         table = list(sections(out))
         found = [i for i, (at, tag, _) in enumerate(table) if tag in PANE_TAGS and pane_name(out, at) == target]
-        root = [(at, size) for at, tag, size in table if tag == b"pan1" and pane_name(out, at) == "RootPane"]
-        if len(found) != 1 or not root or in_alignment(out, table, found[0]):
+        if len(found) != 1 or in_alignment(out, table, found[0]):
             missing.append("%s/%s" % (name, target))
             continue
-        i = found[0]
-        j = i + 1
-        if j < len(table) and table[j][1] == b"usd1":
-            j += 1
-        if j < len(table) and table[j][1] == b"pas1":
-            depth = 0
-            while j < len(table):
-                depth += {b"pas1": 1, b"pae1": -1}.get(table[j][1], 0)
-                j += 1
-                if not depth:
-                    break
-        start, end = table[i][0], table[j][0] if j < len(table) else len(out)
-        parent = bytearray(out[root[0][0]:root[0][0] + root[0][1]])   # the root pane's format
-        parent[0xC:0x24] = ("UW_" + target).encode().ljust(24, b"\0")[:24]
-        struct.pack_into("<fff", parent, 0x2C, side * shift, 0.0, 0.0)
-        struct.pack_into("<fff", parent, 0x38, 0.0, 0.0, 0.0)
-        struct.pack_into("<ff", parent, 0x44, 1.0, 1.0)
-        out[start:end] = parent + b"pas1" + struct.pack("<I", 8) + out[start:end] + b"pae1" + struct.pack("<I", 8)
-        struct.pack_into("<I", out, 0xC, len(out))
-        struct.pack_into("<H", out, 0x10, struct.unpack_from("<H", out, 0x10)[0] + 3)
+        end = children_end(table, found[0])[1]
+        wrap(out, table[found[0]][0], table[end][0] if end < len(table) else len(out), "UW_" + target, side * shift, 1.0)
     return out
 
 
@@ -301,11 +351,13 @@ def patch_archive(name, archive, aspect, background, missing):
         old = archive[start:end]
         layout = bytearray(old)
         widen_canvas(layout, canvas)
+        captures = widen_captures(layout, canvas / 1920.0)
         if entry == "blyt/%s.bflyt" % name:
-            widen_panes(name, layout, background / (16 / 9), missing)
+            widen_panes(name, layout, background / (16 / 9), missing, captures)
             if name == "Title":
                 widen_title(layout, (canvas - 1920.0) / 2, missing)
             layout = anchor(name, layout, (canvas - 1920.0) / 2, missing)
+        layout = widen_scissors(layout, canvas / 1920.0)
         if bytes(layout) != old:
             changed[entry] = bytes(layout)
     return sarc_replace(archive, changed) if changed else None
