@@ -5438,6 +5438,8 @@ static bool wonder_sampled_size(size_t i, uint32_t width, uint32_t height) {
 
 static bool wonder_native_ui_target(const Targets& at) {
     if (!at.height || !host || host->version < 44 || !host->wonder_wide_size) return false;
+    // (the layouts made for this shape place and fill themselves: nothing here to fit)
+    if (host->version >= 45 && host->wonder_wide_ui && host->wonder_wide_ui()) return false;
     const uint64_t size = host->wonder_wide_size();
     return at.width == (uint32_t)size && at.height == size >> 32;
 }

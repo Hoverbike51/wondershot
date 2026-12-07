@@ -896,6 +896,15 @@ void hos_mods_init(const char *image_path) {
 }
 
 /* nn_fs.c: the mod file for a RomFS path ("UI/x.zs", no mount, no leading slash), or 0 */
+/* Wonder's wide UI (nx2/wonder_wide_ui.py), "" when off: its layouts and size table stand in for the game's,
+   under any mod's file (hos_main.c wonder_wide_ui_init) */
+char hos_wonder_wide_ui_dir[1024];
+
+static int wide_ui_romfs(const char *rel, char *out, size_t cap) {
+    if (!hos_wonder_wide_ui_dir[0] || (size_t)snprintf(out, cap, "%s/%s", hos_wonder_wide_ui_dir, rel) >= cap) return 0;
+    return GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES;
+}
+
 int hos_mods_romfs(const char *rel, char *out, size_t cap) {
     char key[MAX_PATH];
     snprintf(key, sizeof key, "%s", rel);
@@ -917,7 +926,8 @@ int hos_mods_romfs(const char *rel, char *out, size_t cap) {
         return 1;
     }
     Entry *e = table_n ? find(key) : NULL;
-    if (!e || e->is_dir) return hos_prompts_romfs(key, NULL, out, cap) || hos_texts_romfs(key, NULL, out, cap);
+    if (!e || e->is_dir)
+        return hos_prompts_romfs(key, NULL, out, cap) || hos_texts_romfs(key, NULL, out, cap) || wide_ui_romfs(rel, out, cap);
     const int merged = hos_prompts_romfs(key, e->host, out, cap);   /* (the size table: the prompts' entries merged in) */
     if (!merged) snprintf(out, cap, "%s", e->host);
     static volatile LONG logged;

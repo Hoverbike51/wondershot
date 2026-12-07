@@ -1,4 +1,4 @@
-"""Switch 2 Wonder's startup display and scene sizes."""
+"""Switch 2 Wonder's startup display, scene and UI canvas sizes."""
 
 BUILD_ID = "ec47e6f8846d2a7b6892e2682845c7255f7117ae"
 SIZE = "extern uint64_t hos_wonder_wide_size; const uint64_t wide = hos_wonder_wide_size;"
@@ -13,6 +13,10 @@ SITES = (
     (0x8088D29C, 0xF2C10E08, SIZE + " if (wide) c->x[8] = wide;"),
     (0x8088D2A8, 0xF2C08708, SIZE +
      " if (wide) c->x[8] = ((wide >> 33) << 32) | ((uint32_t)wide / 2);"),
+    # The UI canvas's size (1920 x 1080): what world positions are turned into screen positions with
+    # (markers, name tags, speech bubbles), the width of the wide UI's layouts when they are in use.
+    (0x80960940, 0x52A89E08, "extern uint32_t hos_wonder_canvas_bits; "
+     "if (hos_wonder_canvas_bits) c->x[8] = hos_wonder_canvas_bits;"),
 )
 
 

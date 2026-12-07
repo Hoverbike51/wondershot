@@ -1951,6 +1951,42 @@ void hos_wonder_wide_display(Ctx *c, uint64_t args) {
     hos_log("boot: Wonder native aspect display %ux%u", width, height);
 }
 
+/* The wide UI (nx2/wonder_wide_ui.py, <game folder>/wide_ui/<21x9|32x9>): layout files whose canvas has the
+   screen's shape, read in place of the game's (mods.c). The game's own canvas width follows it
+   (nx2/wonder_wide.py). Without them, or at another shape, the renderer fits the 16:9 layouts itself. */
+uint32_t hos_wonder_canvas_bits;
+
+static void wonder_wide_ui_init(const char *image_path) {
+    const uint32_t width = (uint32_t)hos_wonder_wide_size, height = (uint32_t)(hos_wonder_wide_size >> 32);
+    if (!height) return;
+    const double ratio = (double)width / height;
+    const char *variant = hos_output_is_21_9(width, height) ? "21x9"
+                          : fabs(ratio / (32.0 / 9.0) - 1.0) < 0.02 ? "32x9" : NULL;
+    if (!variant) return;
+    const char *slash = strrchr(image_path, '/'), *back = strrchr(image_path, '\\');
+    if (back > slash) slash = back;
+    extern char hos_wonder_wide_ui_dir[1024];   /* mods.c */
+    int hos_mods_romfs(const char *rel, char *out, size_t cap);
+    char dir[1024], stamp[sizeof dir + 32], table[1024];
+    snprintf(dir, sizeof dir, "%.*swide_ui", slash ? (int)(slash - image_path + 1) : 0, image_path);
+    snprintf(stamp, sizeof stamp, "%s/version.txt", dir);
+    FILE *f = fopen(stamp, "rb");
+    if (!f) {
+        hos_log("boot: no wide UI files (%s): the 16:9 UI is fitted to the middle", dir);
+        return;
+    }
+    fclose(f);
+    /* The grown layouts need the wide UI's size table: not when a mod's own is served in the game's place. */
+    if (hos_mods_romfs("System/Resource/ResourceSizeTable.Product.110.Nin_Ounce_NVN2.rsizetable.zs", table, sizeof table)) {
+        hos_log("boot: a mod changes the game's size table: the 16:9 UI is fitted to the middle");
+        return;
+    }
+    snprintf(hos_wonder_wide_ui_dir, sizeof hos_wonder_wide_ui_dir, "%s/%s", dir, variant);
+    const float canvas = variant[0] == '2' ? 2580.0f : 3840.0f;   /* (the variant's, as made) */
+    memcpy(&hos_wonder_canvas_bits, &canvas, sizeof canvas);
+    hos_log("boot: wide UI %s", variant);
+}
+
 static void wonder_wide_init(size_t image_size, unsigned width, unsigned height) {
     /* Read by the default perspective camera and the routine that computes
        the horizontal bounds of the orthographic gameplay camera. */
@@ -2431,6 +2467,7 @@ static int game_main(int argc, char **argv) {
 #endif
     void hos_mods_init(const char *image_path);
     hos_mods_init(image);   /* mods.c: <exe folder>\mods (RomFS files) */
+    wonder_wide_ui_init(image);   /* (after the mods: theirs come first) */
     void hos_cheats_init(void);
     hos_cheats_init();   /* (hookshot) cheats.c: the cheats of the mods that are on */
 

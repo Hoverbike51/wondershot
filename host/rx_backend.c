@@ -345,6 +345,10 @@ static uint64_t host_wonder_wide_size(void) {
     extern uint64_t hos_wonder_wide_size;
     return hos_wonder_wide_size;
 }
+static int host_wonder_wide_ui(void) {
+    extern uint32_t hos_wonder_canvas_bits;
+    return hos_wonder_canvas_bits != 0;
+}
 #ifndef _WIN32
 int hos_sdl_desktop_size(int *width, int *height);   /* hos_sdl.c */
 #endif
@@ -487,6 +491,7 @@ static const MkwVkHost vk_host = {
     hos_pad_raw_player, hos_players,   /* (version 42, Wondershot) */
     hos_sdl_pad_info, hos_sdl_player_wanted,   /* (version 43) */
     host_wonder_wide_size,
+    host_wonder_wide_ui,
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

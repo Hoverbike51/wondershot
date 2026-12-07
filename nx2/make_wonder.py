@@ -794,6 +794,7 @@ def build(game, out, work, tools, jobs, update=None, files="link"):
         stage("layer", "Putting the Switch 2 Edition's files over your romfs")
         layer_romfs(os.path.join(out, "romfs"), romfs, dlc, link=files != "copy")
     assemble(out, work, tools, dlc, romfs, exefs, files, layered)
+    make_wide_ui(out)
     make_hdr(out, tools)
     if prepare_title is None:
         stage("finish", "All set")
@@ -1208,6 +1209,18 @@ def dump_hdr_programs(out, dumps):
             time.sleep(1)
             shutil.rmtree(cache, ignore_errors=True)
             os.rename(aside, cache)
+
+
+def make_wide_ui(out):
+    """wide_ui/ for 21:9 and 32:9 screens, from the folder's own layouts; a failure leaves the 16:9 UI in the middle"""
+    r = subprocess.run(PY + [os.path.join(HERE, "wonder_wide_ui.py"), "--game", out], cwd=ROOT, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    for line in r.stdout.splitlines():
+        say(line)
+    if r.returncode != 0:
+        shutil.rmtree(os.path.join(out, "wide_ui"), ignore_errors=True)
+        say("The ultrawide UI was not made: %s" % ((r.stderr or r.stdout).strip().splitlines() or ["?"])[-1])
 
 
 def make_hdr(out, tools):
