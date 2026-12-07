@@ -42,4 +42,6 @@ If minigames repeatedly show connection warnings above 60 FPS, try a 60 FPS cap.
 - **[RenoDX](https://github.com/clshortfuse/renodx):** inspiration for the HDR approach.
 - **[RenHDrum](https://github.com/trzz1214/RenHDrum)** by trzz1214: wired DualSense HD haptics.
 
+## AI assistance
 
+AI was used to assist in writing code for this project. All of it was reviewed and tested by the author.
