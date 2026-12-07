@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* The host and the menu accept the same custom output shapes and pixel budget. */
 static inline int hos_output_size_valid(uint32_t w, uint32_t h) {
@@ -101,6 +102,36 @@ static inline void hos_wide_size(unsigned out_h, double r, double max_px, unsign
 static inline void hos_wonder_wide_fit(unsigned *w, unsigned *h) {
     if ((uint64_t)*w * *h > 3840ULL * 2160)
         hos_wide_size(*h, (double)*w / *h, 3840.0 * 2160.0, w, h);
+}
+
+/* Besides the cameras' aspect float, Wonder's game logic holds its 16:9 view of 27.5556 x 15.5 units as
+   constants of their own (the camera's view rectangle, what counts as on screen, where players are held
+   inside it): widened by the same factor as the picture, or everything in the sides is treated as off screen
+   and appears late (Wondershot #44). Offsets in the main module's image; each is changed only when it still
+   holds the build's own value. A screen no wider than 16:9 keeps them. Returns how many were widened. */
+static inline int hos_wonder_widen_view(uint8_t *image, size_t size, float ratio) {
+    static const struct { size_t offset; uint32_t original; } sites[] = {
+        {0x2c72098, 0x41dc71c9},   /* 27.5556, the view's width */
+        {0x2c720f4, 0xc15c71c9},   /* -13.7778, its left edge from the middle */
+        {0x2c72234, 0x415c71c9},   /* 13.7778, its right edge */
+        {0x3aa0568, 0x41dc71c9},   /* the default view size, {27.5556, 15.5} twice */
+        {0x3aa0570, 0x41dc71c9},
+    };
+    const float factor = ratio / (16.0f / 9.0f);
+    int widened = 0;
+    if (!(factor > 1.01f)) return 0;
+    for (size_t i = 0; i < sizeof sites / sizeof *sites; i++) {
+        uint32_t found;
+        float value;
+        if (size < sites[i].offset + sizeof found) continue;
+        memcpy(&found, image + sites[i].offset, sizeof found);
+        if (found != sites[i].original) continue;
+        memcpy(&value, &found, sizeof value);
+        value *= factor;
+        memcpy(image + sites[i].offset, &value, sizeof value);
+        widened++;
+    }
+    return widened;
 }
 
 /* Wonder must resolve a docked PC framebuffer even for a 16:9 selection. A

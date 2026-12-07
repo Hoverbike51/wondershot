@@ -1980,7 +1980,9 @@ static void wonder_wide_init(size_t image_size, unsigned width, unsigned height)
     hos_wide_out = hos_wonder_wide_size;
     hos_wide_ratio = ratio;
     hos_aspect_ratio = ratio;
-    hos_log("boot: Wonder native camera ratio %.4f", (double)ratio);
+    const int views = hos_wonder_widen_view(A64_MEM + IMAGE_BASE, image_size, ratio);
+    hos_log("boot: Wonder native camera ratio %.4f, %d view widths widened", (double)ratio, views);
+    (void)views;
 }
 int hos_camera_trace_enabled(void) {
     FILE *marker = fopen("camera-clearance.trace", "rb");

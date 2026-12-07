@@ -46,7 +46,29 @@ static void check(unsigned w, unsigned h, int monitor, unsigned mw, unsigned mh,
     assert(!hos_wonder_wide_size || (hos_aspect_ratio == hos_wide_ratio && fabs(hos_wide_ratio - (double)ew / eh) < 0.00001));
     assert(hos_wonder_wide_size == 0 || (uint64_t)ew * eh <= 3840ULL * 2160);
 }
+/* The gameplay view's own 16:9 constants follow the picture, only when they hold the build's values. */
+static void check_view(void) {
+    static uint8_t image[0x3aa0570 + 4];
+    const size_t at[] = {0x2c72098, 0x2c720f4, 0x2c72234, 0x3aa0568, 0x3aa0570};
+    const float stock[] = {27.555559f, -13.777780f, 13.777780f, 27.555559f, 27.555559f};
+    const float ratios[] = {64.0f / 27, 43.0f / 18, 12.0f / 5, 32.0f / 9};
+    for (int r = 0; r < 4; r++) {
+        for (int i = 0; i < 5; i++) memcpy(image + at[i], &stock[i], 4);
+        assert(hos_wonder_widen_view(image, sizeof image, ratios[r]) == 5);
+        for (int i = 0; i < 5; i++) {
+            float got;
+            memcpy(&got, image + at[i], 4);
+            assert(fabsf(got - stock[i] * ratios[r] / (16.0f / 9)) < 0.0001f);
+        }
+        assert(hos_wonder_widen_view(image, sizeof image, ratios[r]) == 0);   /* not widened twice */
+    }
+    for (int i = 0; i < 5; i++) memcpy(image + at[i], &stock[i], 4);
+    assert(hos_wonder_widen_view(image, sizeof image, 16.0f / 9) == 0);
+    assert(hos_wonder_widen_view(image, sizeof image, 4.0f / 3) == 0);
+    assert(hos_wonder_widen_view(image, 0x2c72000, 12.0f / 5) == 0);
+}
 int main(void) {
+    check_view();
     check(1920, 1080, 0, 5120, 2160, 1920, 1080);
     check(2560, 1440, 0, 5120, 2160, 2560, 1440);
     check(3840, 2160, 0, 5120, 2160, 3840, 2160);
