@@ -7,7 +7,7 @@
 
 ## Features
 
-- **High FPS** with an adjustable frame-rate cap. 120 FPS is tested; switch to 60 FPS if a level misbehaves.
+- **High FPS** with an adjustable frame-rate cap. 240 FPS is tested; switch to 60 FPS if a level misbehaves.
 - **Experimental online multiplayer** in Bellabel Park, with optional room codes and private relay by default.
 - **Local multiplayer** for up to four players.
 - **HDR** with in-game controls and **DualSense HD haptics** over USB.
