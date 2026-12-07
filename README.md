@@ -30,7 +30,7 @@ Built on [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), with contr
 Online play is experimental and limited to **Bellabel Park's Local Wireless game rooms**. No Nintendo account or port forwarding is required.
 
 1. Update Wondershot on every PC. Everyone needs compatible game data with the Bellabel Park add-on.
-2. Open **F1 / Insert → Online**, enable **Online multiplayer**, and set a nickname. Leave **Private relay** on to keep your IP hidden from other players.
+2. Open **F1 / Insert → Online**, enable **Online multiplayer**, and set a nickname. Leave **Private relay** on to keep your IP hidden from other players or direct connection for less latency.
 3. In Bellabel Park, choose **Play via Local Wireless**. The host creates a room and can set a four-digit code. Everyone else joins from the room list.
 
 If minigames repeatedly show connection warnings above 60 FPS, try a 60 FPS cap.
