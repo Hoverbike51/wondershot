@@ -17,6 +17,11 @@ SITES = (
     # (markers, name tags, speech bubbles), the width of the wide UI's layouts when they are in use.
     (0x80960940, 0x52A89E08, "extern uint32_t hos_wonder_canvas_bits; "
      "if (hos_wonder_canvas_bits) c->x[8] = hos_wonder_canvas_bits;"),
+    # A world position on the virtual 1280 x 720 screen, turned into UI units as x / 640 * 960: the 960 is half
+    # the canvas's width (speech bubbles and labels, which otherwise drift off their spot as the camera moves).
+    # (One less in a float's exponent halves it.)
+    (0x80097E38, 0x52A88E08, "extern uint32_t hos_wonder_canvas_bits; "
+     "if (hos_wonder_canvas_bits) c->x[8] = hos_wonder_canvas_bits - 0x00800000u;"),
 )
 
 
