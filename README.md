@@ -11,7 +11,7 @@
 - **Experimental online multiplayer** in Bellabel Park, with optional room codes and private relay by default.
 - **Local multiplayer** for up to four players.
 - **HDR** with in-game controls and **DualSense HD haptics** over USB.
-- **F1 / Insert** opens PC settings.
+- **F1 / Insert or start and select** opens recomp settings in game.
 
 ## Setup
 
