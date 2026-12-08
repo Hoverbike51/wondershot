@@ -29,7 +29,8 @@ sealed class Step : INotifyPropertyChanged
 
 public partial class MainWindow : Window
 {
-    sealed record Settings(string? Game, string? Out, bool Copy = false, bool PortableWorkspace = true);
+    sealed record Settings(string? Game, string? Out, bool Copy = false, bool PortableWorkspace = true, string? Files = null);
+    string? pickedFiles;   // the game-files card the player clicked; null: the install's own choice, else the .nup in place
 
     const string WorkspaceDirectory = "build-workspace";
     static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
@@ -71,7 +72,8 @@ public partial class MainWindow : Window
             if (File.Exists(path) && JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) is { } s)
             {
                 if (!string.IsNullOrWhiteSpace(s.Out)) outDir = s.Out;
-                if (s.Copy) FilesCopy.IsChecked = true;
+                pickedFiles = s.Files ?? (s.Copy ? "copy" : null);
+                if (pickedFiles == "copy") FilesCopy.IsChecked = true;
                 PortableWorkspace.IsChecked = s.PortableWorkspace;
                 if (!string.IsNullOrWhiteSpace(s.Game) && (Directory.Exists(s.Game) || File.Exists(s.Game))) game = s.Game;
             }
@@ -133,6 +135,7 @@ public partial class MainWindow : Window
 
     void UseGame(string path)
     {
+        ChooseFiles(path);
         game = path;
         gameOk = false;
         RefreshBuildButton();
@@ -183,19 +186,65 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFolderDialog { Title = "Choose where Wondershot goes" };
         if (dialog.ShowDialog(this) != true) return;
+        var before = outDir;
         outDir = InstallFolder(dialog.FolderName);
         OutText.Text = outDir;
         RefreshWorkspacePath();
+        // A direct-read install keeps its choice, and one holding its own .nup (moved, or copied) builds from that .nup
+        if (ReadStamp(outDir) is { } stamp && stamp.GetValueOrDefault("files") == "direct")
+        {
+            var own = StampGame(outDir, stamp);
+            pickedFiles = null;
+            if (own != null && File.Exists(own) && (game == null || !File.Exists(game) || Inside(game, before)))
+                UseGame(own);
+        }
+        if (game != null) ChooseFiles(game);
         RefreshInstalled();
     }
 
-    static string InstallFolder(string selected)
+    static bool IsNup(string path) => path.EndsWith(".nup", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path);
+
+    /// A .nup is read in place unless the player or the install in this folder chose otherwise. Reading it needs a .nup:
+    /// with an extracted folder the choice is linking, as before
+    void ChooseFiles(string path)
+    {
+        FilesDirect.IsEnabled = IsNup(path);
+        var choice = pickedFiles ?? ReadStamp(outDir)?.GetValueOrDefault("files") ?? "direct";
+        if (choice == "direct" && !FilesDirect.IsEnabled) choice = "link";
+        (choice == "direct" ? FilesDirect : choice == "copy" ? FilesCopy : FilesLink).IsChecked = true;
+    }
+
+    void FilesChoice_Click(object sender, RoutedEventArgs e)
+    {
+        pickedFiles = FilesChoice();
+        SaveSettings();
+    }
+
+    string FilesChoice() => FilesDirect.IsChecked == true ? "direct" : FilesCopy.IsChecked == true ? "copy" : "link";
+
+    /// The game an install was built from: a direct-read one names a .nup inside it relative to its own folder
+    static string? StampGame(string folder, Dictionary<string, string> stamp)
+    {
+        if (stamp.GetValueOrDefault("game") is not { Length: > 0 } from) return null;
+        try { return Path.GetFullPath(from, Path.GetFullPath(folder)); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
+
+    static bool Inside(string path, string folder)
+    {
+        var relative = Path.GetRelativePath(folder, path);
+        return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar);
+    }
+
+    string InstallFolder(string selected)
     {
         if (!Directory.Exists(selected) || File.Exists(Path.Combine(selected, "wonder.exe"))) return selected;
         // A first build may have stopped after creating its workspace. Reuse that install folder on retry.
         var workspace = Path.Combine(selected, WorkspaceDirectory);
         if (Directory.EnumerateFileSystemEntries(selected).Any(entry =>
-            !string.Equals(entry, workspace, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(entry)))
+            (!string.Equals(entry, workspace, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(entry))
+            // (the game's own .nup, put into the folder first so that both can be moved together)
+            && !(game != null && IsNup(game) && (SamePath(entry, game) || (Directory.Exists(entry) && Inside(game, entry))))))
             return Path.Combine(selected, "Wondershot");
         return selected;
     }
@@ -254,7 +303,7 @@ public partial class MainWindow : Window
         try
         {
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new Settings(
-                game, outDir, FilesCopy.IsChecked == true, PortableWorkspace.IsChecked == true)));
+                game, outDir, FilesCopy.IsChecked == true, PortableWorkspace.IsChecked == true, pickedFiles)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
@@ -293,9 +342,8 @@ public partial class MainWindow : Window
     void StartBuild(params string[] extra)
     {
         if (tools == null || game == null || !gameOk || updatingBuilder || !DeleteCacheButton.IsEnabled) return;
-        var copy = FilesCopy.IsChecked == true;
         var work = BuildWorkspace();
-        var args = new List<string> { "--game", game, "--out", outDir, "--work", work, "--game-files", copy ? "copy" : "link" };
+        var args = new List<string> { "--game", game, "--out", outDir, "--work", work, "--game-files", FilesChoice() };
         args.AddRange(extra);
         SaveSettings();
         log.Clear();
@@ -475,8 +523,10 @@ public partial class MainWindow : Window
         }
         RefreshBuildButton();
         // (no game chosen yet: the one this folder was built from, when it is still where it was)
-        if (stamp != null && game == null && stamp.TryGetValue("game", out var g) && !string.IsNullOrWhiteSpace(g) && (Directory.Exists(g) || File.Exists(g)))
+        if (stamp != null && game == null && StampGame(outDir, stamp) is { } g && (Directory.Exists(g) || File.Exists(g)))
+        {
             UseGame(g);
+        }
     }
 
     /// Update: the installed release is older than the tools' or than GitHub's newest (the same build, from the game it was made
@@ -490,8 +540,8 @@ public partial class MainWindow : Window
         var outdated = stamp != null && (VersionKey(version) == null || VersionKey(have) == null
                                          || Newer(have, version) || (updateTag != null && Newer(updateTag, version)));
         var changed = stamp != null && !outdated
-                      && ((stamp.GetValueOrDefault("files") is { Length: > 0 } files && files != (FilesCopy.IsChecked == true ? "copy" : "link"))
-                          || (gameOk && game != null && stamp.GetValueOrDefault("game") is { Length: > 0 } from && !SamePath(from, game)));
+                      && ((stamp.GetValueOrDefault("files") is { Length: > 0 } files && files != FilesChoice())
+                          || (gameOk && game != null && StampGame(outDir, stamp) is { } from && !SamePath(from, game)));
         upToDate = stamp != null && !outdated && !changed;
 
         BuildButton.Content = stamp == null ? "BUILD WONDERSHOT" : outdated ? "UPDATE WONDERSHOT" : changed ? "REBUILD WONDERSHOT" : "PLAY";

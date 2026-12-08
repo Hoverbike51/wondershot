@@ -157,19 +157,29 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="10"/>
                                     <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <RadioButton x:Name="FilesLink" GroupName="gamefiles" IsChecked="True" Checked="FilesChoice_Checked" Style="{StaticResource ChoiceCard}"
+                                <RadioButton x:Name="FilesLink" GroupName="gamefiles" IsChecked="True" Checked="FilesChoice_Checked" Click="FilesChoice_Click" Style="{StaticResource ChoiceCard}"
                                              ToolTip="The game folder reads your dump through a link. Keep the dump in place. For a .nup build, keep the extracted files in the build workspace.">
                                     <StackPanel>
-                                        <TextBlock Text="Keep them where they are" FontWeight="SemiBold" FontSize="13.5"/>
-                                        <TextBlock Text="Linked: no extra space. Don't move the dump." FontSize="11.5" Foreground="{StaticResource DimBrush}" TextWrapping="NoWrap"/>
+                                        <TextBlock Text="Link to your files" FontWeight="SemiBold" FontSize="13.5"/>
+                                        <TextBlock Text="Keep the dump in place." FontSize="11.5" Foreground="{StaticResource DimBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </RadioButton>
-                                <RadioButton x:Name="FilesCopy" Grid.Column="2" GroupName="gamefiles" Checked="FilesChoice_Checked" Style="{StaticResource ChoiceCard}"
+                                <RadioButton x:Name="FilesCopy" Grid.Column="2" GroupName="gamefiles" Checked="FilesChoice_Checked" Click="FilesChoice_Click" Style="{StaticResource ChoiceCard}"
                                              ToolTip="romfs and dlc are copied into the game folder, which then stands on its own. It takes several GB more and a few minutes.">
                                     <StackPanel>
-                                        <TextBlock Text="Copy into the game folder" FontWeight="SemiBold" FontSize="13.5"/>
-                                        <TextBlock Text="Stands alone: several GB more space." FontSize="11.5" Foreground="{StaticResource DimBrush}" TextWrapping="NoWrap"/>
+                                        <TextBlock Text="Copy the files" FontWeight="SemiBold" FontSize="13.5"/>
+                                        <TextBlock Text="Several GB more." FontSize="11.5" Foreground="{StaticResource DimBrush}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="FilesDirect" Grid.Column="4" GroupName="gamefiles" IsEnabled="False" Checked="FilesChoice_Checked" Click="FilesChoice_Click" Style="{StaticResource ChoiceCard}"
+                                             ToolTipService.ShowOnDisabled="True"
+                                             ToolTip="Needs your game as a .nup file. Nothing is unpacked: the game reads its files from the .nup, so keep it. Put the .nup inside the game folder to be able to move both together.">
+                                    <StackPanel>
+                                        <TextBlock Text="Read from the .nup" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Nothing unpacked." FontSize="11.5" Foreground="{StaticResource DimBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </RadioButton>
                             </Grid>

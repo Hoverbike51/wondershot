@@ -117,6 +117,61 @@ with tempfile.TemporaryDirectory() as tmp:
     other.close()
     print("GUI_FLOW_PASS", flush=True)
 
+    # Reading from the .nup: offered for a .nup only, built with --game-files direct, and a .nup put into the install folder
+    # keeps that folder. The packaged make_wonder.py writes the indexes and extracts the executables, nothing of the romfs.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_wonder_nup_index as made
+    portable_folder = temp / "Direct build"
+    (portable_folder / "dump").mkdir(parents=True)
+    package = portable_folder / "dump/game.nup"
+    made.standard(package)
+    os.environ["XDG_CONFIG_HOME"] = str(temp / "config for a new player")
+    window = gui.Builder(launcher, SimpleNamespace(out=temp / "Elsewhere", jobs=1), "dev", False)
+    wait(lambda: window.process is None)
+    window.check(game)
+    wait(lambda: window.process is None)
+    assert not window.modes.button(2).isEnabled()
+    window.check(package)
+    wait(lambda: window.process is None)
+    assert window.build.isEnabled(), window.status.text()
+    assert window.modes.button(2).isEnabled() and window.modes.checkedId() == 2, "preselected for a .nup"
+    window.modes.button(1).click()
+    window.check(game)
+    wait(lambda: window.process is None)
+    window.check(package)
+    wait(lambda: window.process is None)
+    assert window.modes.checkedId() == 1, "the player's own choice stays"
+    window.modes.button(2).click()
+    with patch.object(gui.QFileDialog, "getExistingDirectory", return_value=str(portable_folder)):
+        window.change()
+    assert window.folder == portable_folder.resolve(), window.folder
+    with patch.object(window, "execute") as run:
+        window.start()
+        command = run.call_args.args[0]
+        assert command[command.index("--game-files") + 1] == "direct"
+    window.busy = False
+    window.check(game)
+    wait(lambda: window.process is None)
+    assert window.modes.checkedId() == 0 and not window.modes.button(2).isEnabled()
+    window.close()
+    # An install built by copying keeps that choice: the Builder offers Play, not a rebuild into another mode.
+    old_install = temp / "Copied build"
+    old_install.mkdir()
+    (old_install / "wondershot_version.txt").write_text(f"version=dev\ngame={package}\nfiles=copy\n", encoding="utf-8")
+    os.environ["XDG_CONFIG_HOME"] = str(temp / "config for an existing install")
+    window = gui.Builder(launcher, SimpleNamespace(out=old_install, jobs=1), "dev", False)
+    window.check(package)
+    wait(lambda: window.process is None)
+    assert window.modes.checkedId() == 1
+    window.close()
+    source = launcher.builder.DirectSource(str(package), str(portable_folder))
+    source.exefs(str(portable_folder / "build-workspace"))
+    source.write(str(portable_folder))
+    source.nup.f.close()
+    unpacked = sorted(p.name for p in portable_folder.rglob("*") if p.is_file())
+    assert unpacked == ["game.nup", "main", "main.npdm", "wondershot_dlc.idx", "wondershot_romfs.idx"], unpacked
+    print("DIRECT_NUP_PASS", flush=True)
+
     # The Builder only offers its update. An older game build is not rebuilt without a click either.
     old, new = "v0.1.1-alpha.52", "v0.1.1-alpha.53"
     (args.out / "wondershot_version.txt").write_text(f"version={old}\ngame={game}\nfiles=copy\n", encoding="utf-8")

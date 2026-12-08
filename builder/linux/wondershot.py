@@ -119,9 +119,11 @@ def rebuild_args(folder, have):
         return None
     data = dict(line.split("=", 1) for line in lines if "=" in line)
     version, mode = data.get("version", ""), data.get("files", "")
-    if not (builder.BUILDER_TAG.fullmatch(version) and builder.newer(have, version) and mode in ("copy", "link")):
+    if not (builder.BUILDER_TAG.fullmatch(version) and builder.newer(have, version) and mode in ("copy", "link", "direct")):
         return None
     game = Path(data.get("game", ""))
+    if mode == "direct" and data.get("game") and not game.is_absolute():
+        game = folder / game   # (a .nup inside the install folder is named from it, wherever the folder is now)
     if not game.is_absolute() or not game.exists():
         print("Original dump unavailable. Keeping the existing game build.", file=sys.stderr)
         return None
@@ -148,7 +150,9 @@ def main():
     ap.add_argument("--check", action="store_true", help="Check the dump without building")
     ap.add_argument("--update", action="store_true", help="Install a newer Builder release first, if there is one")
     ap.add_argument("--no-update", action="store_true", help="Skip the update check and automatic rebuild this time")
-    ap.add_argument("--game-files", choices=["copy", "link"], default="link")
+    ap.add_argument("--game-files", choices=["copy", "link", "direct"], default="link",
+                    help="link (default): read the dump where it is; copy: copy romfs and dlc into the game folder; "
+                         "direct (.nup only): unpack nothing, the game reads its files from the .nup")
     ap.add_argument("--work", type=Path, help=argparse.SUPPRESS)
     a = ap.parse_args()
     folder = a.out.expanduser().resolve()
@@ -183,10 +187,12 @@ def main():
     if not a.check:
         if (folder / "wonder.exe").exists():
             ap.error("Choose a separate output folder for the Linux build")
-        if game == folder or (game.is_dir() and game in folder.parents) or folder in game.parents:
+        direct = a.game_files == "direct"   # (its .nup may be inside the game folder: both can then be moved)
+        if game == folder or (game.is_dir() and game in folder.parents) or (folder in game.parents and not direct):
             ap.error("Keep the dump and output in separate folders")
         if folder.exists() and any(folder.iterdir()) and not (folder / "wondershot_version.txt").is_file():
-            if any(p.name not in ("build-workspace", "build.log") for p in folder.iterdir()):
+            if any(p.name not in ("build-workspace", "build.log") and not (direct and (p == game or p in game.parents))
+                   for p in folder.iterdir()):
                 ap.error("Choose an empty folder or an existing Wondershot build")
     cmd = [sys.executable, "-I", "-B", "-u", str(ROOT / "nx2/make_wonder.py"), "--game", str(game),
            "--out", str(folder), "--jobs", str(a.jobs), "--game-files", a.game_files]

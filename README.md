@@ -23,7 +23,7 @@
 2. Select your dump and install folder, then start the build. The first build can take a while. The standalone Builder includes the tools and can build offline.
 3. **Wondershot briefly opens once on its own at the end of the first build to generate HDR shaders.** This is normal. Once the Builder finishes, click **Play**.
 
-If you chose to link your game files instead of copying them, leave them where they are. See the [Linux setup guide](builder/linux/Wondershot.md) for AppImage requirements. For bug reports, include your Wondershot version and `logs/wondershot.log`.
+If you chose to link your game files instead of copying them, leave them where they are. With a `.nup`, the standalone Builder preselects **Read from the .nup**: nothing is unpacked, so keep the `.nup` (inside the install folder if you want to move both together). See the [Linux setup guide](builder/linux/Wondershot.md) for AppImage requirements. For bug reports, include your Wondershot version and `logs/wondershot.log`.
 
 Built on [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), with contributions and techniques from [SuperWonders](https://github.com/vfjoo888/SuperWonders) and [RenoDX](https://github.com/clshortfuse/renodx). DualSense haptics use [RenHDrum](https://github.com/trzz1214/RenHDrum). AI assisted development. [GPL-3.0](LICENSE). Not affiliated with Nintendo.
 

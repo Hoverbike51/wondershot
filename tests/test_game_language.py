@@ -26,6 +26,7 @@ static const char *folder;
 #define hos_log(...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))
 static DWORD hos_game_path_a(char *out, DWORD size) { return (DWORD)snprintf(out, size, "%s\\wonder.exe", folder); }
 const char *hos_romfs_dir;
+static int hos_lang_installed(int index) { return hos_game_lang_installed(index, hos_romfs_dir); }   /* (a romfs folder) */
 /* FUNCTIONS */
 int main(int argc, char **argv) {
     static char romfs[1024];
@@ -56,6 +57,8 @@ MENU = r"""
 static const char* folder;
 static DWORD game_module_path(char* out, DWORD size) { return (DWORD)snprintf(out, size, "%s\\wonder.exe", folder); }
 struct { int menu_lang = 0; } opts;
+struct HostStub { int (*lang_installed)(int); };
+static const HostStub* host = nullptr;   // (no host: the menu looks in the romfs folder itself)
 /* FUNCTIONS */
 // menu <folder> <menu_language> [code to choose in the Game language row]
 int main(int argc, char** argv) {

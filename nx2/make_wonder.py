@@ -146,11 +146,38 @@ def needs_layering(romfs, dlc):
             and os.path.isfile(lp(os.path.join(dlc, "System", "AocUpgradeVersion.txt"))))
 
 
+def has_heap_names(names):
+    return any("System/HeapSize/" + name in names for name in HEAP_DEFS)
+
+
+def names_need_layering(romfs, dlc):
+    """needs_layering, for the file names of a .nup's titles"""
+    return (bool(dlc) and not has_heap_names(romfs) and has_heap_names(dlc) and "System/AocUpgradeVersion.txt" in dlc)
+
+
 def romfs_boot_error(romfs, dlc=None):
     if has_heap_def(romfs) or needs_layering(romfs, dlc):
         return None
-    return ("This RomFS is missing the Switch 2 heap definition (System/HeapSize/%s or %s). "
+    return HEAP_ERROR
+
+
+HEAP_ERROR = ("This RomFS is missing the Switch 2 heap definition (System/HeapSize/%s or %s). "
             "Wondershot cannot start without it. Select a complete Switch 2 Edition dump or its .nup." % HEAP_DEFS)
+
+
+def nup_tools():
+    sys.path.insert(0, HERE)
+    import nup
+    return nup
+
+
+def nup_build_id(n, title):
+    """The build id of the title's executable, read from the .nup without extracting it; None when it is not a module"""
+    for name, record in n.walk(title["exefs"]):
+        if name == "main":
+            head = n.head(record, 0x60, name)
+            return head[0x40:0x60].hex() if len(head) == 0x60 and head[:4] == b"NSO0" else None
+    return None
 
 
 def check(game, work, tools):
@@ -183,8 +210,7 @@ def check(game, work, tools):
     if not os.path.isfile(game) or not game.lower().endswith(".nup"):
         say("@@check", "bad", "Choose a folder with your game's exefs and romfs, or the game's .nup file.")
         return
-    sys.path.insert(0, HERE)
-    import nup as _nup
+    _nup = nup_tools()
     try:
         n = _nup.Nup(game)
     except (OSError, ValueError, SystemExit, IndexError) as error:
@@ -194,19 +220,29 @@ def check(game, work, tools):
         ids = ["%016x" % t["id"] for t in n.titles]
         # (the Switch 2 Edition's program is 040015100b514001. A package with only 010015100b514000 is the Switch 1 game, which
         # circulates under the Switch 2 Edition's name)
-        ok = any(i[:13] == "040015100b514" for i in ids)
+        found = _nup.wonder_titles(n)   # (the title the build compiles and reads: the same choice)
         switch1 = any(i[:13] == "010015100b514" and i[13:] == "000" for i in ids)
+        bid = nup_build_id(n, found[0]) if found else None
+    except (OSError, ValueError, SystemExit, IndexError) as error:
+        say("@@check", "bad", "This .nup could not be read (%s)." % (str(error) or type(error).__name__))
+        return
     finally:
         n.f.close()
-    if not ok and switch1:
+    if not found and switch1:
         say("@@check", "bad", "This .nup is the Nintendo Switch 1 version of Super Mario Bros. Wonder (title 010015100B514000), "
             "whatever its file name says. Wondershot is made from the Nintendo Switch 2 Edition, whose own package has the title "
             "040015100B514001. A Switch 1 package cannot be used.")
         return
-    if ok:
-        say("@@check", "ok", "Super Mario Bros. Wonder – Nintendo Switch 2 Edition (.nup, %d title%s)." % (len(ids), "" if len(ids) == 1 else "s"))
-    else:
+    if not found:
         say("@@check", "bad", "This .nup isn't Super Mario Bros. Wonder – Nintendo Switch 2 Edition (it holds %s)." % ", ".join(ids))
+    elif bid is None:
+        say("@@check", "bad", "The .nup's exefs/main isn't a game executable the tools can read.")
+    elif not bid.startswith(SUPPORTED_BUILD):
+        say("@@check", "bad", "This is build %s. Wondershot is made for build %s of the Switch 2 Edition." % (bid[:8], SUPPORTED_BUILD))
+    else:
+        extra = (" Reading from the .nup includes the Rosalina and Bellabel Park content; Copy and Link extract the game only."
+                 if found[1] else "")
+        say("@@check", "ok", "Super Mario Bros. Wonder – Nintendo Switch 2 Edition (.nup), build %s.%s" % (bid[:8], extra))
 
 
 # ---- releases of the port (github.com/Kendoismebutmaybenot/wondershot) ----
@@ -658,7 +694,7 @@ def extract_nup(game, dump):
         if m:
             progress(phase, float(m.group(1)) / 100)
 
-    run(PY + [os.path.join(HERE, "nup.py"), game, "--extract", dump], on_line=on_line)
+    run(PY + [os.path.join(HERE, "nup.py"), game, "--extract", dump, "--title", "wonder"], on_line=on_line)
 
 
 GAME_PATH = [""]   # (the --game the build was started with: written into the folder's wondershot_version.txt)
@@ -695,6 +731,76 @@ def nup_dump(game, work):
             if not os.path.isdir(dump):
                 raise
     return dump
+
+
+# ---- direct reads: the game reads romfs and the add-on from the .nup, through an index in its folder (host/romfs.h) ----
+REPLACED_FOLDERS = ("romfs", "dlc", "wide_ui", "cache", "cache.hdr-aside", "shader_overrides", "build-workspace")
+
+
+def within(path, folder):
+    path, folder = (os.path.normcase(os.path.realpath(p)) for p in (path, folder))
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+class DirectSource:
+    """What a direct-read build takes from the .nup: held open from the first look to the index's writing"""
+
+    def __init__(self, game, out):
+        if os.path.isdir(game) or not game.lower().endswith(".nup"):
+            fail("Reading from the .nup needs the game's .nup file, not an extracted folder.")
+        for name in REPLACED_FOLDERS:
+            if within(game, os.path.join(out, name)):
+                fail("The build replaces what is in %s: move the .nup out of that folder." % os.path.join(out, name))
+        self.nup_module = nup_tools()
+        self.game = game
+        self.nup = self.nup_module.Nup(game)
+        found = self.nup_module.wonder_titles(self.nup)
+        if not found:
+            fail("This .nup has no Super Mario Bros. Wonder – Nintendo Switch 2 Edition title.")
+        self.title, addon = found
+        stage("dump", "Listing your game's files")
+        self.romfs = self.nup_module.index_entries(self.nup, self.title)
+        self.dlc = self.nup_module.index_entries(self.nup, addon) if addon else None
+        if names_need_layering(self.romfs, self.dlc):
+            self.romfs = {**self.romfs, **self.dlc}
+        elif not has_heap_names(self.romfs):
+            fail(HEAP_ERROR)
+
+    def exefs(self, work):
+        """The title's executables, extracted into the workspace: the only files of the .nup the build needs on disk"""
+        info = os.stat(self.game)
+        key = repr((os.path.normcase(os.path.realpath(self.game)), info.st_size, info.st_mtime_ns))
+        kept = os.path.join(work, "exefs-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:24])
+        if os.path.isfile(os.path.join(kept, "exefs", "main")):
+            return os.path.join(kept, "exefs")
+        os.makedirs(work, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="nup-", dir=work) as staging:
+            extracted = os.path.join(staging, "dump")
+            os.mkdir(extracted)
+            run(PY + [os.path.join(HERE, "nup.py"), self.game, "--extract", extracted, "--title", "wonder", "--only", "exefs"])
+            if not os.path.isfile(os.path.join(extracted, "exefs", "main")):
+                fail("The .nup held no game executable: is it the game's base package?")
+            os.rename(extracted, kept)
+        return os.path.join(kept, "exefs")
+
+    def write(self, out):
+        module = self.nup_module
+        module.write_index(self.nup, self.romfs, self.game, os.path.join(out, module.ROMFS_INDEX))
+        if self.dlc:
+            module.write_index(self.nup, self.dlc, self.game, os.path.join(out, module.DLC_INDEX))
+        else:
+            remove_file(os.path.join(out, module.DLC_INDEX))
+        say("%d game files and %d add-on files are read from %s" % (len(self.romfs), len(self.dlc or ()), self.game))
+
+    def stored_path(self, out):
+        return self.nup_module.index_nup_path(self.game, out)
+
+
+def remove_file(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 class CompileProgress:
@@ -738,7 +844,11 @@ def build(game, out, work, tools, jobs, update=None, files="link"):
     ensure_tools(tools)
     progress("tools", 1.0)
 
-    if os.path.isdir(game):
+    direct = None
+    if files == "direct":
+        direct = DirectSource(game, out)
+        exefs, romfs, dlc = direct.exefs(work), os.path.join(out, "romfs"), None
+    elif os.path.isdir(game):
         exefs, romfs, dlc = dump_folders(game)
         if not exefs or not romfs:
             fail("The folder %s has no exefs and romfs folders." % game)
@@ -752,15 +862,15 @@ def build(game, out, work, tools, jobs, update=None, files="link"):
     bid = module_id(os.path.join(exefs, "main")) or ""
     if not bid.startswith(SUPPORTED_BUILD):
         fail("This is build %s of the game. Wondershot is made for build %s." % (bid[:8], SUPPORTED_BUILD))
-    error = romfs_boot_error(romfs, dlc)
+    error = None if direct else romfs_boot_error(romfs, dlc)   # (direct: checked on the .nup's file names)
     if error:
         fail(error)
-    layered = needs_layering(romfs, dlc)
+    layered = not direct and needs_layering(romfs, dlc)
     if layered:
         say("the romfs has no Switch 2 heap definition and the add-on has the Switch 2 Edition's files: they go over it")
     progress("dump", 1.0)
     pairs = [(src, os.path.join(out, name)) for name, src in (("romfs", romfs), ("dlc", dlc))
-             if src and not (layered and name == "romfs")]
+             if src and not direct and not (layered and name == "romfs")]
     if files == "copy" or layered:
         check_space(out, pairs if files == "copy" else [],
                     layer_space(os.path.join(out, "romfs"), romfs, dlc, files) if layered else 0)
@@ -793,7 +903,7 @@ def build(game, out, work, tools, jobs, update=None, files="link"):
     if layered:
         stage("layer", "Putting the Switch 2 Edition's files over your romfs")
         layer_romfs(os.path.join(out, "romfs"), romfs, dlc, link=files != "copy")
-    assemble(out, work, tools, dlc, romfs, exefs, files, layered)
+    assemble(out, work, tools, dlc, romfs, exefs, files, layered, direct)
     make_wide_ui(out)
     make_hdr(out, tools)
     if prepare_title is None:
@@ -1013,7 +1123,7 @@ def junction(link, target):
     return r.returncode == 0
 
 
-def assemble(out, work, tools, dlc, romfs, exefs, files="link", layered=False):
+def assemble(out, work, tools, dlc, romfs, exefs, files="link", layered=False, direct=None):
     os.makedirs(out, exist_ok=True)
     build_dir = os.path.join(work, "sa", "build")
     image = os.path.join(work, "sa", "image", "image.bin")
@@ -1046,8 +1156,22 @@ def assemble(out, work, tools, dlc, romfs, exefs, files="link", layered=False):
             copied_before, layered_before = "files=copy" in words, "romfs=layered" in words
     except OSError:
         pass
+    for index in ("wondershot_romfs.idx", "wondershot_dlc.idx"):   # (the game reads an index before a folder)
+        if not direct:
+            remove_file(os.path.join(out, index))
+    if direct:
+        for name in ("romfs", "dlc"):
+            folder = os.path.join(out, name)
+            if os.path.lexists(folder) and is_link(folder):
+                (os.unlink if LINUX else os.rmdir)(folder)   # (only the link goes, never what it points at)
+            elif os.path.isdir(folder) and (copied_before or (layered_before and name == "romfs")):
+                say("the copy of the game's %s is removed: the game reads your .nup now" % name)
+                shutil.rmtree(lp(folder))
+            elif os.path.isdir(folder):
+                say("%s is not used any more (the game reads your .nup); it was left as it is" % folder)
+        direct.write(out)
     for name, target in (("romfs", romfs), ("dlc", dlc)):
-        if files == "copy" or (layered and name == "romfs"):   # (the layered romfs is a real folder made by layer_romfs)
+        if direct or files == "copy" or (layered and name == "romfs"):   # (the layered romfs is a real folder made by layer_romfs)
             continue
         link = os.path.join(out, name)
         ours = copied_before or (layered_before and name == "romfs")
@@ -1070,7 +1194,8 @@ def assemble(out, work, tools, dlc, romfs, exefs, files="link", layered=False):
         os.makedirs(os.path.join(out, folder), exist_ok=True)
     # what the builder app reads to say this folder is Wondershot, which release built it, and which game to build again from
     with open(os.path.join(out, "wondershot_version.txt"), "w", encoding="utf-8") as f:
-        f.write("version=%s\nbuilt=%s\ngame=%s\nfiles=%s\n" % (installed_version(tools), time.strftime("%Y-%m-%d %H:%M"), GAME_PATH[0], files))
+        f.write("version=%s\nbuilt=%s\ngame=%s\nfiles=%s\n" % (installed_version(tools), time.strftime("%Y-%m-%d %H:%M"),
+                                                                 direct.stored_path(out) if direct else GAME_PATH[0], files))
         if layered:
             f.write("romfs=layered\n")
 
@@ -1267,7 +1392,7 @@ def default_tools():
 
 def playable(out):
     names = ("wonder", "wonder_vk.so", "libSDL2-2.0.so.0") if LINUX else (EXE, VK)
-    return (os.path.isdir(os.path.join(out, "romfs"))
+    return ((os.path.isdir(os.path.join(out, "romfs")) or os.path.isfile(os.path.join(out, "wondershot_romfs.idx")))
             and all(os.path.isfile(os.path.join(out, n)) for n in (*names, "image.bin")))
 
 
@@ -1348,8 +1473,9 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--check-update", action="store_true")
     ap.add_argument("--update-builder")
-    ap.add_argument("--game-files", choices=("link", "copy"), default="link",
-                    help="link: the game folder reads the dump where it is; copy: romfs and dlc are copied into the folder")
+    ap.add_argument("--game-files", choices=("link", "copy", "direct"), default="link",
+                    help="link: the game folder reads the dump where it is; copy: romfs and dlc are copied into the folder; "
+                         "direct (.nup only): the game reads its files from the .nup, nothing is unpacked")
     ap.add_argument("--portable", action=argparse.BooleanOptionalAction, help=argparse.SUPPRESS)
     ap.add_argument("--hdr-only", action="store_true", help="only make shader_overrides/hdr for the --out folder (built already)")
     ap.add_argument("--update-to")

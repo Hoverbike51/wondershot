@@ -19,6 +19,7 @@
 #include "oot_heart_containers.h"   /* (the Discord status's pieces of heart) */
 #include "game_layout.h"
 #include "options_path.h"
+#include "romfs.h"
 #include "hos_wide_size.h"   /* (the widescreen picture's size, shared with the Insert menu) */
 #include "ws_floor.h"        /* (the game's memory kept in RAM: HOS_WS_FLOOR_MB) */
 #include "../gpu/vk/vk_api.h"
@@ -2123,6 +2124,44 @@ static void memory_notice(void) {
 /* (longshot, linux) What driver_env_choose did with the driver's environment, said again in the game's own log once it is open
    (it runs before, when stderr is still the launcher's) */
 static char driver_env_said[1024];
+/* (Wondershot) A direct-read game folder: wondershot_romfs.idx beside image.bin (and wondershot_dlc.idx, the add-on's),
+   and no romfs or dlc folder. Each index is mounted at the folder it stands in for (romfs.h), so the code that reads the
+   game's files builds the same paths. A .nup that is gone or replaced is said here, before the game starts. */
+static void mount_nup(const char *image) {
+    static char romfs[2048];
+    char index[2][2048], root[2][2048], why[1600];
+    static const char *const files[2] = {"wondershot_romfs.idx", "wondershot_dlc.idx"}, *const folders[2] = {"romfs", "dlc"};
+    const char *slash = NULL;
+    for (const char *p = image; *p; p++)
+        if (*p == '/' || *p == '\\') slash = p;
+    const int dir = slash ? (int)(slash - image + 1) : 0;
+    for (int i = 0; i < 2; i++) {
+        if ((size_t)snprintf(index[i], sizeof index[i], "%.*s%s", dir, image, files[i]) >= sizeof index[i] ||
+            (size_t)snprintf(root[i], sizeof root[i], "%.*s%s", dir, image, folders[i]) >= sizeof root[i])
+            hos_fatal(NULL, "romfs_index_bad: the game folder's path is too long (%s)", image);
+        if (GetFileAttributesA(index[i]) == INVALID_FILE_ATTRIBUTES) {
+            if (!i) return;   /* (no index: the game reads its folders) */
+            continue;         /* (a .nup without the add-on) */
+        }
+        if (!i) {
+            if (!hos_romfs_dir) snprintf(romfs, sizeof romfs, "%s", root[0]), hos_romfs_dir = romfs;
+            else snprintf(root[0], sizeof root[0], "%s", hos_romfs_dir);   /* (the same folder, as the boot spelled it) */
+        }
+        if (!hos_romfs_mount(root[i], index[i], why, sizeof why)) {
+            hos_log("boot: %s", why);
+            if (!env_on("HOS_HEADLESS")) {
+#ifndef _WIN32
+                int hos_sdl_load(void);
+                hos_sdl_load();   /* (host/posix MessageBoxA shows it through the SDL already loaded) */
+#endif
+                const char *text = strstr(why, ": ");
+                MessageBoxA(NULL, text ? text + 2 : why, "Wondershot", MB_OK | MB_ICONERROR);
+            }
+            hos_fatal(NULL, "%s", why);
+        }
+    }
+}
+
 static void driver_env_log(void) {
     if (driver_env_said[0]) hos_log("%s", driver_env_said);
 }
@@ -2328,8 +2367,9 @@ static int game_main(int argc, char **argv) {
             setenv("RX_VK_COMPILE_SHADERS", argv[i + 1], 1);
 #endif
         }
+    int romfs_given = 0;   /* (--romfs: that folder, whatever the game folder holds) */
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--romfs") && i + 1 < argc) hos_romfs_dir = argv[++i];
+        if (!strcmp(argv[i], "--romfs") && i + 1 < argc) hos_romfs_dir = argv[++i], romfs_given = 1;
         else if (!strcmp(argv[i], "--compile-shaders") && i + 1 < argc) i++;   /* (taken above) */
         else if (!strcmp(argv[i], "--user") && i + 1 < argc) hos_user_dir = argv[++i];
         else if (!strcmp(argv[i], "--trace")) hos_trace = 1;
@@ -2393,6 +2433,7 @@ static int game_main(int argc, char **argv) {
     recover_writes();   /* (what a write of a setting that a kill cut left: before anything reads the settings) */
     CreateDirectoryA(hos_user_dir, NULL);
     hos_options_carry();   /* (a game folder's settings from before into the user folder, once: host/options_path.c) */
+    if (!romfs_given) mount_nup(image);
     if (!reserve_guest()) {
         fprintf(stderr, "cannot reserve the guest window\n");
         return 1;

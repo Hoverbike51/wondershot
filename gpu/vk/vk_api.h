@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define MKWVK_API_VERSION 45
+#define MKWVK_API_VERSION 46
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };
@@ -392,6 +392,12 @@ typedef struct MkwVkHost {
     uint64_t (*wonder_wide_size)(void);
     /* Version 45: Wonder's layouts are made for that shape (nx2/wonder_wide_ui.py): drawn as they are. */
     int (*wonder_wide_ui)(void);
+    /* Version 46 (Wondershot): a game file of a direct-read build, which is in the player's .nup (host/romfs.h). path: a host
+       path under romfs_dir. -1: not in such a mount (read it from disk). Otherwise its size (0 when it is not there), copied
+       into buf when cap holds it. */
+    int64_t (*romfs_file)(const char *path, void *buf, int64_t cap);
+    /* Version 46: whether the game's files have a language's texts and voices (host/game_language.h). */
+    int (*lang_installed)(int index);
 } MkwVkHost;
 /* (version 35) a cheat's kind: a heading (no opcodes), a data cheat (switched), a master cheat (always on), not supported (note) */
 enum { MKWVK_CHEAT_HEADING, MKWVK_CHEAT_DATA, MKWVK_CHEAT_MASTER, MKWVK_CHEAT_UNSUPPORTED };

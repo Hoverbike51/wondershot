@@ -53,10 +53,14 @@ std::string romfs_dir() {
         if (const char* d = host->romfs_dir(); d && *d) return d;
     return "";
 }
+/// MkwVkHost.romfs_file, as vk_game_font.h takes it
+long long host_game_file(const char* path, void* buf, long long cap) {
+    return host && host->romfs_file ? (long long)host->romfs_file(path, buf, cap) : -1;
+}
 ImFont* game_font(const char* name) {
     static game_font::Reader reader;
     static bool opened = false, open = false;
-    if (!opened) opened = true, open = reader.open(romfs_dir());
+    if (!opened) opened = true, reader.host_file = host_game_file, open = reader.open(romfs_dir());
     if (!open) return nullptr;
     std::vector<unsigned char> bytes = reader.read(name);
     if (bytes.empty()) return nullptr;
@@ -168,7 +172,7 @@ void script_fonts(const char* lang) {
         std::string merged;
         static game_font::Reader reader;
         static bool opened = false, open = false;
-        if (!opened) opened = true, open = reader.open(romfs_dir());
+        if (!opened) opened = true, reader.host_file = host_game_file, open = reader.open(romfs_dir());
         for (const char* g : f.game)
             if (g && open) {
                 std::vector<unsigned char> b = reader.read_script(g);

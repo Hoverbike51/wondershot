@@ -6,6 +6,7 @@
    hos_zs_write writes a frame of raw blocks, as host/prompts.c does: the game's decoder takes a frame made without its
    dictionary. */
 #include "hos.h"
+#include "romfs.h"   /* (a direct-read game folder: its files are in the player's .nup) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,28 @@ typedef struct { unsigned id; ZSTD_DDict *dict; } Dict;
 static Dict dicts[8];
 static int ndicts, dicts_read;
 
+/* one zstd frame (src, n) decoded into dst (cap bytes): the bytes it holds, or (size_t)-1 (romfs.c: a file the .nup keeps
+   compressed) */
+size_t hos_zs_frame(void *dst, size_t cap, const void *src, size_t n) {
+    const size_t got = ZSTD_decompress(dst, cap, src, n);
+    return ZSTD_isError(got) ? (size_t)-1 : got;
+}
+/* the first cap bytes a frame holds, from its start (src, n: enough of it for them): cap, or (size_t)-1 */
+size_t hos_zs_frame_head(void *dst, size_t cap, const void *src, size_t n) {
+    ZSTD_DCtx *ctx = ZSTD_createDCtx();
+    if (!ctx) return (size_t)-1;
+    ZSTD_inBuffer in = {src, n, 0};
+    ZSTD_outBuffer out = {dst, cap, 0};
+    while (out.pos < cap && in.pos < n) {
+        const size_t r = ZSTD_decompressStream(ctx, &out, &in);
+        if (ZSTD_isError(r) || !r) break;
+    }
+    ZSTD_freeDCtx(ctx);
+    return out.pos == cap ? cap : (size_t)-1;
+}
+
 static uint8_t *read_file(const char *path, size_t *n) {
+    if (hos_romfs_indexed(path)) return hos_romfs_read(path, n, (1u << 30) - 1);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
@@ -107,13 +129,22 @@ uint8_t *hos_zs_read(const char *path, size_t *n, size_t limit) {
 /* the size a .zs file decompresses to, as its frame says (the game's tools and zstd's write it), from its first bytes;
    4 times the bytes when the frame does not say; the bytes themselves for a file that is not a frame */
 uint64_t hos_zs_content_size(const char *path) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
     uint8_t head[18];
-    const size_t got = fread(head, 1, sizeof head, f);
-    fseek(f, 0, SEEK_END);
-    const long long size = _ftelli64(f);
-    fclose(f);
+    size_t got;
+    long long size;
+    if (hos_romfs_indexed(path)) {
+        uint64_t n = 0;
+        const int64_t r = hos_romfs_head(path, head, sizeof head, &n);
+        if (r < 0) return 0;
+        got = (size_t)r, size = (long long)n;
+    } else {
+        FILE *f = fopen(path, "rb");
+        if (!f) return 0;
+        got = fread(head, 1, sizeof head, f);
+        fseek(f, 0, SEEK_END);
+        size = _ftelli64(f);
+        fclose(f);
+    }
     const unsigned long long c = ZSTD_getFrameContentSize(head, got);
     return c == ZSTD_CONTENTSIZE_ERROR ? (uint64_t)size : c == ZSTD_CONTENTSIZE_UNKNOWN ? (uint64_t)size * 4 : c;
 }

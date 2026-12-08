@@ -18,6 +18,7 @@ with the Switch 2 Edition's renamed and new layouts added. Nothing here holds ga
 """
 
 import argparse
+import fnmatch
 import glob
 import os
 import re
@@ -27,6 +28,7 @@ import sys
 import zlib
 
 SUFFIX = ".Nin_Ounce_NVN2.blarc.zs"
+TABLES = "ResourceSizeTable.*Nin_Ounce_NVN2.rsizetable.zs"
 # folder: (the canvas's shape, the shape backgrounds cover). 21:9 screens are 64:27, 43:18 and 12:5:
 # the canvas takes the middle one, the backgrounds the widest.
 VARIANTS = {"21x9": (43 / 18, 12 / 5), "32x9": (32 / 9, 32 / 9)}
@@ -387,17 +389,36 @@ def grow_sizes(table, growth):
     return bytes(out)
 
 
-def generate(romfs, out, say=print):
+def folder_files(romfs):
+    """({layout name: its reader}, {size table name: its reader}) of a romfs folder"""
+    def reader(path):
+        def read():
+            with open(path, "rb") as f:
+                return f.read()
+        return read
+
+    def named(*parts):
+        return {os.path.basename(p): reader(p) for p in sorted(glob.glob(os.path.join(glob.escape(romfs), *parts)))}
+
+    return named("Layout", "*" + SUFFIX), named("System", "Resource", TABLES)
+
+
+def index_files(index):
+    """The same of a direct-read game folder: the files in the .nup, through its index (nx2/nup.py IndexedRomfs)"""
+    def named(folder, pattern):
+        return {name: (lambda path=folder + name: index.read(path))
+                for name, is_dir in index.listdir(folder) if not is_dir and fnmatch.fnmatchcase(name, pattern)}
+
+    return named("Layout/", "*" + SUFFIX), named("System/Resource/", TABLES)
+
+
+def generate(romfs, out, say=print, files=None):
     """Both variants under out/. Returns the panes the tables name that this game does not have."""
-    sources = sorted(glob.glob(os.path.join(glob.escape(romfs), "Layout", "*" + SUFFIX)))
-    tables = glob.glob(os.path.join(glob.escape(romfs), "System", "Resource", "ResourceSizeTable.*Nin_Ounce_NVN2.rsizetable.zs"))
+    sources, tables = files or folder_files(romfs)
     if not sources or not tables:
         raise ValueError("no Switch 2 Edition layouts in %s" % romfs)
     shutil.rmtree(out, ignore_errors=True)
-    archives = {}
-    for path in sources:
-        with open(path, "rb") as f:
-            archives[os.path.basename(path)] = decompress(f.read())
+    archives = {name: decompress(read()) for name, read in sources.items()}
     missing = []
     for variant, (aspect, background) in VARIANTS.items():
         folder = os.path.join(out, variant)
@@ -413,10 +434,9 @@ def generate(romfs, out, say=print):
             written += 1
             if len(new) > len(archive):
                 growth["Layout/" + filename[:-3]] = len(new) - len(archive) + 0x2000
-        for source in tables:
-            with open(source, "rb") as f:
-                table = grow_sizes(decompress(f.read()), growth)
-            target = os.path.join(folder, "System", "Resource", os.path.basename(source))
+        for table_name, read in tables.items():
+            table = grow_sizes(decompress(read()), growth)
+            target = os.path.join(folder, "System", "Resource", table_name)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "wb") as f:
                 f.write(compress(table))
@@ -432,7 +452,15 @@ def main(argv=None):
     parser.add_argument("--game", required=True, help="the game folder (it holds romfs)")
     parser.add_argument("--marked", action="store_true", help=argparse.SUPPRESS)   # (v0.1.1-alpha.62's builds pass it)
     args = parser.parse_args(argv)
-    missing = generate(os.path.join(args.game, "romfs"), os.path.join(args.game, "wide_ui"))
+    romfs, out = os.path.join(args.game, "romfs"), os.path.join(args.game, "wide_ui")
+    index = os.path.join(args.game, "wondershot_romfs.idx")
+    if os.path.isfile(index):   # (direct reads: no romfs folder)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import nup
+        with nup.IndexedRomfs(index) as game:
+            missing = generate(index, out, files=index_files(game))
+    else:
+        missing = generate(romfs, out)
     if missing:
         print("panes not found (left as they are):", ", ".join(missing))
     return 0

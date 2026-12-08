@@ -22,6 +22,7 @@
    game's table is served with the font's entry raised (prompts/rsizetable.zs, nx2/prompt_assets.py), and a mod's own table with
    our entries merged into it (sizes), so a mod that grows files keeps the icons. */
 #include "hos.h"
+#include "romfs.h"
 #include "hos_paths.h"
 #include "options_path.h"
 #include <ctype.h>
@@ -1596,11 +1597,27 @@ static int layout_runs(const char *dir, int face, const int *bind, Layout *o) {
     return 1;
 }
 
+static void first_table(void *arg, const char *file, int is_dir, uint64_t size) {   /* (direct reads: the index's listing) */
+    char *name = (char *)arg;
+    const size_t n = strlen(file);
+    (void)size;
+    if (!is_dir && n > 32 && !strncmp(file, "ResourceSizeTable.", 18) && !strcmp(file + n - 14, ".rsizetable.zs") &&
+        (!name[0] || strcmp(file, name) < 0))
+        snprintf(name, MAX_PATH, "%s", file);
+}
+
 /* The game's table name, as nx2/prompt_assets.py selects it for the prompts. A mod can
    include other versions' tables too; those must not seed the one-time merge. */
 static int game_table(char *out, size_t cap) {
     char pattern[MAX_PATH], name[MAX_PATH] = "";
     if (!hos_romfs_dir) return 0;
+    snprintf(pattern, sizeof pattern, "%s/System/Resource", hos_romfs_dir);
+    if (hos_romfs_indexed(pattern)) {
+        hos_romfs_list(pattern, first_table, name);
+        if (!name[0]) return 0;
+        snprintf(out, cap, "System/Resource/%s", name);
+        return 1;
+    }
     snprintf(pattern, sizeof pattern, "%s/System/Resource/ResourceSizeTable.*.rsizetable.zs", hos_romfs_dir);
     WIN32_FIND_DATAA fd;
     HANDLE f = FindFirstFileA(pattern, &fd);

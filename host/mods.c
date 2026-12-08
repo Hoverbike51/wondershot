@@ -31,6 +31,7 @@
 #include "mods_list.h"
 #include "options_path.h"
 #include "restbl.h"
+#include "romfs.h"   /* (a direct-read build: the game's own files are in the .nup) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,6 +139,7 @@ static int is_sizes(const char *key) {   /* (any version's: lower case) */
 static int game_file(const char *rel, char *out, size_t cap) {
     if (!hos_romfs_dir) return 0;
     snprintf(out, cap, "%s/%s", hos_romfs_dir, rel);
+    if (hos_romfs_indexed(out)) return hos_romfs_stat(out, NULL) == 1;
     const DWORD at = GetFileAttributesA(out);
     return at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY);
 }
@@ -150,6 +152,12 @@ static void game_case(const char *rel, char *out, size_t cap) {
 #ifdef _WIN32
     if (!hos_romfs_dir) return;
     char dir[MAX_PATH], pat[MAX_PATH];
+    snprintf(pat, sizeof pat, "%s/%s", hos_romfs_dir, rel);
+    if (hos_romfs_indexed(pat)) {
+        char spelled[MAX_PATH];
+        if (hos_romfs_spelling(pat, spelled, sizeof spelled)) snprintf(out, cap, "%s", spelled);
+        return;
+    }
     snprintf(dir, sizeof dir, "%s", hos_romfs_dir);
     for (size_t at = 0; out[at];) {
         size_t end = at;
@@ -786,6 +794,7 @@ static int fit_sizes(const char *game_dir) {
             }
             uint64_t was = 0;
             if (zs) was = hos_zs_content_size(game);
+            else if (hos_romfs_indexed(game)) hos_romfs_stat(game, &was);
             else {
                 FILE *g = fopen(game, "rb");
                 if (g) fseek(g, 0, SEEK_END), was = (uint64_t)_ftelli64(g), fclose(g);
@@ -820,19 +829,33 @@ static int fit_sizes(const char *game_dir) {
     return served;
 }
 
+static void take_sizes(const char *name) {
+    snprintf(sizes_rel, sizeof sizes_rel, "System/Resource/%s", name);
+    snprintf(sizes_key, sizeof sizes_key, "%s", sizes_rel);
+    lower_slash(sizes_key);
+}
+
+static void indexed_sizes(void *arg, const char *name, int is_dir, uint64_t size) {   /* (the first by name, as a folder's) */
+    (void)arg, (void)size;
+    if (!is_dir && !sizes_rel[0] && !strncmp(name, "ResourceSizeTable.", 18) && ends_ci(name, ".rsizetable.zs")) take_sizes(name);
+}
+
 /* the game's table: the one System/Resource/ResourceSizeTable.*.rsizetable.zs of the RomFS */
 static void find_sizes(void) {
     if (!hos_romfs_dir) return;
     char pat[MAX_PATH];
+    snprintf(pat, sizeof pat, "%s/System/Resource", hos_romfs_dir);
+    if (hos_romfs_indexed(pat)) {
+        hos_romfs_list(pat, indexed_sizes, NULL);
+        return;
+    }
     snprintf(pat, sizeof pat, "%s\\System\\Resource\\ResourceSizeTable.*", hos_romfs_dir);
     WIN32_FIND_DATAA fd;
     HANDLE f = FindFirstFileA(pat, &fd);
     if (f == INVALID_HANDLE_VALUE) return;
     do {
         if (ends_ci(fd.cFileName, ".rsizetable.zs")) {
-            snprintf(sizes_rel, sizeof sizes_rel, "System/Resource/%s", fd.cFileName);
-            snprintf(sizes_key, sizeof sizes_key, "%s", sizes_rel);
-            lower_slash(sizes_key);
+            take_sizes(fd.cFileName);
             break;
         }
     } while (FindNextFileA(f, &fd));
@@ -976,7 +999,7 @@ int hos_mods_dir_extras(const char *rel, const char *base_dir, void (*fn)(void *
         real = real ? real + 1 : e->host;
         char base[MAX_PATH];
         snprintf(base, sizeof base, "%s\\%s", base_dir, real);
-        if (GetFileAttributesA(base) != INVALID_FILE_ATTRIBUTES) continue;
+        if (hos_romfs_indexed(base) ? hos_romfs_stat(base, NULL) != 0 : GetFileAttributesA(base) != INVALID_FILE_ATTRIBUTES) continue;
         fn(arg, real, e->is_dir, e->size);
         n++;
     }

@@ -103,6 +103,14 @@ inline std::vector<unsigned char> bfotf_font(const std::vector<unsigned char>& r
 /// The game's fonts from a romfs folder: open() once (the dictionary), then read() each
 struct Reader {
     std::string romfs;
+    // (a direct-read build has no romfs folder: the host answers for its files; -1, or none set, means read the disk)
+    long long (*host_file)(const char*, void*, long long) = nullptr;
+    bool load(const std::string& path, std::vector<unsigned char>& out) const {
+        const long long n = host_file ? host_file(path.c_str(), nullptr, 0) : -1;
+        if (n < 0) return read_file(path, out);
+        out.resize((size_t)n);
+        return n > 0 && host_file(path.c_str(), out.data(), n) == n;
+    }
     ZSTD_DDict* dict = nullptr;
     std::vector<unsigned char> wonder;   // (Mario Wonder: Font/Font.Nin_Ounce_NVN2.bfarc.zs, one SARC of scft/<name>.bfotf)
     Reader() = default;
@@ -116,10 +124,10 @@ struct Reader {
         if (dir.back() != '/' && dir.back() != '\\') dir += '/';
         romfs = dir;
         std::vector<unsigned char> packed, pack, zsdic;
-        if (read_file(romfs + "Pack/ZsDic.pack.zs", packed) && unzstd(packed, nullptr, pack) && sarc_file(pack, "zs.zsdic", zsdic))
+        if (load(romfs + "Pack/ZsDic.pack.zs", packed) && unzstd(packed, nullptr, pack) && sarc_file(pack, "zs.zsdic", zsdic))
             dict = ZSTD_createDDict(zsdic.data(), zsdic.size());
         std::vector<unsigned char> arc;
-        if (read_file(romfs + "Font/Font.Nin_Ounce_NVN2.bfarc.zs", arc) && !unzstd(arc, nullptr, wonder)) wonder.clear();
+        if (load(romfs + "Font/Font.Nin_Ounce_NVN2.bfarc.zs", arc) && !unzstd(arc, nullptr, wonder)) wonder.clear();
         return dict != nullptr || !wonder.empty();
     }
     /// A font of another script by name, for the menu's fallback letters (vk_imgui.cpp script_fonts): the .bfotf or the .bfttf,
@@ -128,7 +136,7 @@ struct Reader {
         std::vector<unsigned char> packed, raw;
         if (!dict) return {};
         for (const char* ext : {".Nin_Ounce_NVN2.bfotf.zs", ".Nin_Ounce_NVN2.bfttf.zs"})
-            if (read_file(romfs + "Font2/Scalable/" + name + ext, packed) && unzstd(packed, dict, raw)) return bfotf_font(raw);
+            if (load(romfs + "Font2/Scalable/" + name + ext, packed) && unzstd(packed, dict, raw)) return bfotf_font(raw);
         return {};
     }
     /// A font by name ("ClarimoUDPE-Regular"); empty when the files do not have it, or it has no Latin letters
@@ -139,7 +147,7 @@ struct Reader {
             if (!font.empty() && !has_latin(font)) font.clear();
             return font;
         }
-        if (!dict || !read_file(romfs + "Font2/Scalable/" + name + ".Nin_Ounce_NVN2.bfotf.zs", packed) || !unzstd(packed, dict, raw))
+        if (!dict || !load(romfs + "Font2/Scalable/" + name + ".Nin_Ounce_NVN2.bfotf.zs", packed) || !unzstd(packed, dict, raw))
             return {};
         std::vector<unsigned char> font = bfotf_font(raw);
         if (!font.empty() && !has_latin(font)) font.clear();

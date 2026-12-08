@@ -14,7 +14,8 @@
 #include <time.h>
 #include <windows.h>   /* (the exe's folder; the browser build: the Microsoft C runtime's time functions) */
 #include "hos_atomic_file.h"   /* (language.txt's first write is whole or not at all) */
-#include "game_language.h"   /* (the languages, shared with the Insert menu) */
+#include "game_language.h"
+#include "romfs.h"   /* (the languages, shared with the Insert menu) */
 
 static int64_t boot_ns;
 
@@ -25,6 +26,25 @@ HLE(_ZN2nn2oe17FinishStartupLogoEv) { hos_log("oe: startup logo finished"); }
    language.txt beside the exe: its first line that is not blank or a comment. The file is written on the first start, with the
    choices (game_language.h). After SkyboundTotk PR 16 by sardigital. */
 extern const char *hos_romfs_dir;
+static void has_prefix(void *arg, const char *name, int is_dir, uint64_t size) {   /* (arg: "<assets>." then 1 when seen) */
+    char *want = (char *)arg;
+    (void)is_dir, (void)size;
+    if (!strncmp(name, want + 1, strlen(want + 1))) want[0] = 1;
+}
+/* Whether the game's files have the language's texts and voices: hos_game_lang_installed, for a romfs folder or the .nup a
+   direct-read build has mounted there (host/romfs.h) */
+int hos_lang_installed(int index) {
+    if (!hos_romfs_dir || !hos_romfs_indexed(hos_romfs_dir)) return hos_game_lang_installed(index, hos_romfs_dir);
+    if (index < 0 || index >= HOS_GAME_LANG_COUNT || !hos_game_langs[index].assets) return 1;
+    char path[1024], want[64];
+    snprintf(path, sizeof path, "%s/Voice/Resource/%s", hos_romfs_dir, hos_game_langs[index].assets);
+    if (hos_romfs_stat(path, NULL) != 2) return 0;
+    want[0] = 0;
+    snprintf(want + 1, sizeof want - 1, "%s.", hos_game_langs[index].assets);
+    snprintf(path, sizeof path, "%s/Mals", hos_romfs_dir);
+    hos_romfs_list(path, has_prefix, want);
+    return want[0];
+}
 static const char *desired_language(void) {
     static char lang[8];
     if (lang[0]) return lang;
@@ -73,7 +93,7 @@ static const char *desired_language(void) {
     want[strcspn(want, " \t\r\n")] = 0;
     const int found = want[0] ? hos_game_lang_find(want) : -1;   /* (HOS_LANGUAGE=pt-br too, as language.txt) */
     snprintf(lang, sizeof lang, "en-US");
-    if (found >= 0 && !hos_game_lang_installed(found, hos_romfs_dir))   /* (told to the game, it would ask for files that are not there) */
+    if (found >= 0 && !hos_lang_installed(found))   /* (told to the game, it would ask for files that are not there) */
         hos_log("oe: language %s (%s): its texts and voices (%s) are not in the game folder's romfs: English (US)",
                 hos_game_langs[found].code, from, hos_game_langs[found].assets);
     else {

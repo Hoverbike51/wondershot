@@ -114,6 +114,35 @@ class UpdateTests(unittest.TestCase):
                 app.main()
             fetch.assert_called_once()
 
+    def test_a_direct_install_rebuilds_from_its_own_nup_after_a_move(self):
+        output = self.folder / "Moved build"
+        (output / "dump").mkdir(parents=True)
+        (output / "dump/game.nup").write_bytes(b"NUP")
+        (output / "wondershot_version.txt").write_text(f"version={OLD}\ngame=dump/game.nup\nfiles=direct\n", encoding="utf-8")
+        self.assertEqual(app.rebuild_args(output, NEW), (output / "dump/game.nup", "direct"))
+        with patch.object(app.builder, "installed_version", return_value=NEW),              patch.object(sys, "argv", ["app", "--play", "--out", str(output)]),              patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),              patch.object(app.subprocess, "call", return_value=0) as build, patch.object(app, "play") as play:
+            app.main()
+            cmd = build.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--game")+1], str((output / "dump/game.nup").resolve()))
+            self.assertEqual(cmd[cmd.index("--game-files")+1], "direct")
+            play.assert_called_once_with(output.resolve())
+        (output / "dump/game.nup").unlink()
+        self.assertIsNone(app.rebuild_args(output, NEW))
+
+    def test_only_a_direct_build_takes_a_nup_inside_its_folder(self):
+        output = self.folder / "Build"
+        output.mkdir()
+        (output / "game.nup").write_bytes(b"NUP")
+        argv = ["app", "--game", str(output / "game.nup"), "--out", str(output)]
+        with patch.object(app.builder, "installed_version", return_value=NEW),              patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),              patch.object(app.subprocess, "call", return_value=0) as build:
+            for mode in ("link", "copy"):
+                with patch.object(sys, "argv", argv + ["--game-files", mode]), self.assertRaises(SystemExit):
+                    app.main()
+            build.assert_not_called()
+            with patch.object(sys, "argv", argv + ["--game-files", "direct"]):
+                self.assertEqual(app.main(), 0)
+            build.assert_called_once()
+
     def test_rebuild_before_play(self):
         dump = self.folder / "Game = folder"
         dump.mkdir()

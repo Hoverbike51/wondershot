@@ -2,7 +2,10 @@
 
     python -I nx2/nup.py <file.nup>                      list the titles and their trees
     python -I nx2/nup.py <file.nup> --verify            read-only hashes/extents and expected game .zs headers
-    python -I nx2/nup.py <file.nup> --extract <dir> [--title <n|version>] [--only exefs|romfs]
+    python -I nx2/nup.py <file.nup> --extract <dir> [--title <n|version|wonder>] [--only exefs|romfs]
+
+A direct-read game folder holds an index instead of a copy of the romfs (write_index; host/romfs_index.c reads it, and
+IndexedRomfs here for the builder's own later steps). The .nup is only ever opened for reading.
 
 The layout (worked out from the file; little-endian):
     0x000  "NUP\\x01" header, u64 file size at +0x40
@@ -362,6 +365,23 @@ class Nup:
             g.write(b)
             left -= len(b)
 
+    def head(self, r, n, name=""):
+        """The first n bytes of a file as itself, without unpacking the rest of it"""
+        n = min(n, r[2])
+        packed = self.is_packed(r, name)   # (it reads to find out: seek after it)
+        self.f.seek(r[3])
+        if not packed:
+            return self._data(n)
+        import zstandard
+        d = zstandard.ZstdDecompressor().decompressobj()
+        out = b""
+        while len(out) < n and not d.eof:
+            block = self._data(1 << 16)
+            if not block:
+                break
+            out += d.decompress(block)
+        return out[:n]
+
     def read(self, r, n=None):
         import io
         b = io.BytesIO()
@@ -451,6 +471,197 @@ def pick_title(nup, want):
         if str(t["index"]) == want or str(t["version"]) == want or "%016x" % t["id"] == want.lower():
             return t
     raise SystemExit("no title %s" % want)
+
+
+# ---- which titles of a package are Super Mario Bros. Wonder - Nintendo Switch 2 Edition ----
+WONDER_PROGRAM = "040015100b514"           # (the Switch 2 program's title id, but its last three digits)
+WONDER_ADDON = 0x010015100B515001          # (Meetup in Bellabel Park, with the Rosalina content: a romfs, no exefs)
+NONE = 0xffffffff
+
+
+def wonder_titles(nup):
+    """(the game's title, the add-on's title or None), or None when the package has no Switch 2 Edition program. The one
+    choice the builder's check, its extraction and its index all use: the newest of each"""
+    game = [t for t in nup.titles if ("%016x" % t["id"]).startswith(WONDER_PROGRAM) and t["exefs"] != NONE and t["romfs"] != NONE]
+    if not game:
+        return None
+    addon = [t for t in nup.titles if t["id"] == WONDER_ADDON and t["romfs"] != NONE]
+    newest = lambda titles: max(titles, key=lambda t: t["version"])
+    return newest(game), newest(addon) if addon else None
+
+
+# ---- the index of a direct-read game folder (host/romfs_index.c; longshot v4.0.0's format, "LSRI" version 1) ----
+#   0x00 "LSRI", u32 version 1, u32 entries, u32 0, u64 the .nup's size, [32] its TOC's SHA-256,
+#        u32 the path's length, u32 the names' size
+#   0x40 the .nup's path (UTF-8; relative, from the index's folder, when the .nup is inside it), zeros to a multiple of 8
+#   then entries of 32 bytes sorted by name (byte order): u64 offset, u64 size, u64 stored size, u32 name offset,
+#        u16 name length, u8 codec (0 as is, 1 one zstd frame of the stored size), u8 0
+#   then the names ("/" between parts, not 0-terminated)
+INDEX_HEADER = struct.Struct("<4sIIIQ32sII")
+INDEX_ENTRY = struct.Struct("<QQQIHBB")
+INDEX_MAX_PATH = 1023
+INDEX_MAX_PACKED = 1 << 30
+ROMFS_INDEX, DLC_INDEX = "wondershot_romfs.idx", "wondershot_dlc.idx"
+
+
+def frame_length(nup, r):
+    """The length of the zstd frame at r's offset, for a package that keeps a file compressed without saying how long"""
+    import zstandard
+    nup.f.seek(r[3])
+    d = zstandard.ZstdDecompressor().decompressobj()
+    fed = 0
+    while not d.eof and fed < r[2] + (1 << 16):
+        block = nup._data(min(1 << 20, r[2] + (1 << 16) - fed))
+        if not block:
+            break
+        fed += len(block)
+        d.decompress(block)
+    if not d.eof:
+        raise SystemExit("a compressed file ends before its frame completes: the .nup is damaged")
+    return fed - len(d.unused_data)
+
+
+def index_entries(nup, title):
+    """{name: (offset, size, stored, codec)} of a title's romfs: where each file is in the .nup and how it is stored"""
+    out = {}
+    # (in the .nup's order: each file's first bytes read one after the other, not all over the drive)
+    for name, r in sorted(nup.walk(title["romfs"]), key=lambda item: item[1][3]):
+        package_parts(name)
+        size = r[2]
+        if r[5] not in (0, 1):
+            raise SystemExit("the .nup stores %s in a way this builder does not know (codec %d)" % (name, r[5]))
+        if not size:
+            codec, stored = 0, 0
+        elif r[5] == 1:
+            codec, stored = 1, r[4]
+        elif nup.is_packed(r, name):
+            codec, stored = 1, frame_length(nup, r)
+        else:
+            codec, stored = 0, size
+        out[name] = (r[3], size, stored, codec)
+    return out
+
+
+def index_nup_path(nup_path, folder):
+    """How an index in folder names the .nup: relative when the .nup is inside the folder (the folder can then be moved)"""
+    real = os.path.realpath(nup_path)
+    inside = os.path.realpath(folder)
+    try:
+        common = os.path.commonpath((os.path.normcase(real), os.path.normcase(inside)))
+    except ValueError:   # (another drive)
+        common = ""
+    if common == os.path.normcase(inside):
+        return os.path.relpath(real, inside).replace(os.sep, "/")
+    whole = os.path.abspath(nup_path)
+    if whole.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + whole[8:]
+    return whole[4:] if whole.startswith("\\\\?\\") else whole
+
+
+def encode_index(nup, stored_path, entries):
+    """The index's bytes, refused here when host/romfs_index.c would refuse them at the game's start"""
+    path = stored_path.encode("utf-8")
+    if len(path) > INDEX_MAX_PATH:
+        raise SystemExit("the .nup's path is too long for the game: move it to a folder with a shorter path")
+    physical = os.fstat(nup.f.fileno()).st_size
+    table, names, at_offset = [], bytearray(), {}
+    for name, key in sorted((name, name.encode("utf-8")) for name in entries):
+        offset, size, stored, codec = entries[name]
+        extent = stored if codec else size
+        if (len(key) > 0xffff or extent > physical or offset > physical - extent
+                or codec and (size > INDEX_MAX_PACKED or stored > size + (size >> 15) + 64)
+                or size and at_offset.setdefault(offset, (size, stored, codec)) != (size, stored, codec)):
+            raise SystemExit("the .nup lists %s in a way the game cannot read: dump the game again" % name)
+        table.append((key, INDEX_ENTRY.pack(offset, size, stored, len(names), len(key), codec, 0)))
+        names += key
+    head = INDEX_HEADER.pack(b"LSRI", 1, len(table), 0, physical, nup.toc_sha256, len(path), len(names))
+    head += path + bytes(-len(path) % 8)
+    return head + b"".join(row for _, row in table) + bytes(names)
+
+
+def write_index(nup, entries, nup_path, index_file):
+    """index_file written whole (or not at all) for these entries of the .nup at nup_path"""
+    data = encode_index(nup, index_nup_path(nup_path, os.path.dirname(os.path.abspath(index_file))), entries)
+    part = index_file + ".part"
+    with open(long_path(part), "wb") as f:
+        f.write(data)
+    os.replace(long_path(part), long_path(index_file))
+
+
+class BadIndex(Exception):
+    """An index or its .nup cannot be used"""
+
+
+class IndexedRomfs:
+    """A direct-read folder's files, as the game reads them: for the builder's own steps and the tests"""
+
+    def __init__(self, index_file):
+        import zstandard
+        self.zstd = zstandard.ZstdDecompressor()
+        with open(long_path(index_file), "rb") as f:
+            raw = f.read()
+        if len(raw) < INDEX_HEADER.size:
+            raise BadIndex("%s is not a game files index" % index_file)
+        magic, version, count, _, size, toc, path_n, names_n = INDEX_HEADER.unpack_from(raw)
+        table = INDEX_HEADER.size + (path_n + 7) // 8 * 8
+        names = table + count * INDEX_ENTRY.size
+        if magic != b"LSRI" or version != 1 or names + names_n != len(raw):
+            raise BadIndex("%s is not a game files index of this version" % index_file)
+        stored_path = raw[INDEX_HEADER.size:INDEX_HEADER.size + path_n].decode("utf-8")
+        self.stored_path = stored_path
+        self.nup = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(index_file)), stored_path))
+        self.entries = {}
+        for i in range(count):
+            offset, file_size, stored, at, n, codec, _ = INDEX_ENTRY.unpack_from(raw, table + i * INDEX_ENTRY.size)
+            self.entries[raw[names + at:names + at + n].decode("utf-8")] = (offset, file_size, stored, codec)
+        try:
+            self.f = open(long_path(self.nup), "rb")
+        except OSError as error:
+            raise BadIndex("the .nup %s cannot be opened (%s)" % (self.nup, error.strerror or error)) from error
+        head = self.f.read(0x80)
+        if os.fstat(self.f.fileno()).st_size != size or head[:4] != b"NUP\x01" or head[24:56] != toc:
+            self.f.close()
+            raise BadIndex("%s is not the .nup this game folder was built from" % self.nup)
+
+    def close(self):
+        self.f.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def size(self, name):
+        return self.entries[name][1]
+
+    def listdir(self, folder):
+        """(name, is a folder) of what folder holds ("" the root)"""
+        prefix = folder.strip("/") + "/" if folder.strip("/") else ""
+        found = {}
+        for name in self.entries:
+            if name.startswith(prefix):
+                part, slash, _ = name[len(prefix):].partition("/")
+                found[part] = bool(slash)
+        return sorted(found.items())
+
+    def read(self, name, offset=0, n=None):
+        """Up to n bytes of a file from offset, as the game gets them"""
+        at, size, stored, codec = self.entries[name]
+        n = size - offset if n is None else min(n, size - offset)
+        if n <= 0:
+            return b""
+        if codec:
+            self.f.seek(at)
+            data = self.zstd.decompress(self.f.read(stored), max_output_size=size)
+            if len(data) != size:
+                raise BadIndex("%s came out as %d bytes, %d expected" % (name, len(data), size))
+            return data[offset:offset + n]
+        self.f.seek(at + offset)
+        data = self.f.read(n)
+        if len(data) != n:
+            raise BadIndex("the .nup ends early reading %s" % name)
+        return data
 
 
 def long_path(p):
@@ -831,7 +1042,8 @@ def main():
     ap.add_argument("nup")
     ap.add_argument("--extract", metavar="DIR")
     ap.add_argument("--verify", action="store_true", help="read-only hashes/extents and expected game .zs headers; all titles unless --title")
-    ap.add_argument("--title", help="index, version or title id (extract default: newest; verify default: all)")
+    ap.add_argument("--title", help="index, version or title id, or wonder: the Switch 2 Edition's program "
+                    "(extract default: newest; verify default: all)")
     ap.add_argument("--only", choices=("exefs", "romfs"))
     a = ap.parse_args()
     if a.verify and a.extract:
@@ -861,7 +1073,13 @@ def main():
         if same:
             print("  (%d romfs files with two different sizes)" % same)
     if a.extract:
-        t = pick_title(nup, a.title)
+        if a.title == "wonder":
+            found = wonder_titles(nup)
+            if not found:
+                raise SystemExit("this .nup has no Super Mario Bros. Wonder - Nintendo Switch 2 Edition title")
+            t = found[0]
+        else:
+            t = pick_title(nup, a.title)
         # Measure the destination volume, including an existing mount or junction.
         folder = os.path.realpath(a.extract)
         while not os.path.isdir(folder):

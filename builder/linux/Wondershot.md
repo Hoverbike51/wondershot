@@ -27,7 +27,7 @@ If FUSE is unavailable, use `--appimage-extract-and-run` to start the desktop in
 
 - Use a directory containing exefs and romfs in place of the .nup if already extracted. Add `--check` to validate the input without compiling.
 - The default output is `~/Games/Wondershot`. To choose another empty folder, use the same `--out "/path/to/folder"` for building and playing. Keep it separate from the dump and any Windows installation.
-- The first compile can take a long time. Try `--jobs 1` on low-memory PCs. Keep the dump and build-workspace in place because the default build links to game data. Use `--game-files copy` for independent copies.
+- The first compile can take a long time. Try `--jobs 1` on low-memory PCs. Keep the dump and build-workspace in place because the default build links to game data. Use `--game-files copy` for independent copies, or `--game-files direct` to unpack nothing (below).
 - Saves live in the game's user directory. Back them up before testing. Keep the build, logs, game files and saves private.
 
 ## Experimental online play and HDR
@@ -44,7 +44,20 @@ The Linux preview still needs gameplay, internet multiplayer and HDR display tes
 
 Extract the Linux ZIP first or use the standalone AppImage. Keep the AppImage in a writable folder you own. The desktop interface checks GitHub for newer releases, including alphas, and shows **Update Builder app** when there is one. Nothing is downloaded until you click it. The Builder then downloads the standalone Linux AppImage, verifies the size and SHA-256 against GitHub's release metadata, replaces itself and reopens. From the command line, add `--update`.
 
-After a Builder update, the big button reads **Update Wondershot** while your game build is older. On the command line, `--play` rebuilds an older game build from the original dump path and link or copy setting before playing. Keep the original dump available. If you moved it, run with `--game` and the original `--out` to set the new path. Updates leave saves in place.
+## Read from the .nup
+
+When you choose a `.nup` in the window, **Read from the .nup** is preselected under Game files (an existing install keeps its own choice). On the command line, pass `--game-files direct`. Only the executables are extracted for the build; the game reads everything else from your `.nup`, which is never changed. It needs the `.nup`, not an extracted folder, and includes the Bellabel Park and Rosalina content when the package has it.
+
+Keep the `.nup`. If it is missing or replaced, the game says so at start. To have a game folder you can move, put the `.nup` into the install folder before building:
+
+```sh
+mkdir -p ~/Games/Wondershot && cp "/path/to/game.nup" ~/Games/Wondershot/
+./Wondershot-Builder-x86_64.AppImage --game ~/Games/Wondershot/game.nup --out ~/Games/Wondershot --game-files direct
+```
+
+After moving the folder, `--play --out "/new/place"` still works. To build again by hand, point `--game` at the `.nup` in its new place and pass `--game-files direct` again.
+
+After a Builder update, the big button reads **Update Wondershot** while your game build is older. On the command line, `--play` rebuilds an older game build from the original dump path and game-files setting before playing. Keep the original dump available. If you moved it, run with `--game` and the original `--out` to set the new path. Updates leave saves in place.
 
 If GitHub is unavailable, the installed Builder still works. Use `--no-update` to skip the update check and the automatic rebuild for one launch. Input validation with `--check` always works offline.
 

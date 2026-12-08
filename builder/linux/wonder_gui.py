@@ -309,19 +309,25 @@ class Builder(QWidget):
         label(fields, "GAME FILES", "section")
         choices = group(fields, True)
         self.modes = QButtonGroup(self)
-        for i, (title, subtitle) in enumerate([("Keep them where they are", "Linked. Keep the dump in place."),
-                                                ("Copy into the game folder", "Stands alone. Uses several GB more.")]):
-            card = button(choices, "", self.save)
+        for i, (title, subtitle) in enumerate([("Link to your files", "Keep the dump in place."),
+                                                ("Copy the files", "Several GB more."),
+                                                ("Read from the .nup", "Nothing unpacked.")]):
+            card = button(choices, "", lambda i=i: self.pick(i))
             card.clicked.connect(lambda: self.refresh_buttons())
             card.setCheckable(True)
             card.setAccessibleName(title)
+            card.setToolTip(("The game folder reads your dump through a link. Keep the dump in place.",
+                             "romfs and dlc are copied into the game folder, which then stands on its own.", "")[i])
             card.setFixedHeight(56)
             card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             content = box(card, margin=(12, 5, 8, 5), gap=0)
             label(content, title).setStyleSheet("font-weight:600;font-size:13px")
-            label(content, subtitle, "dim")
+            label(content, subtitle, "dim", True)
             self.modes.addButton(card, i)
-        self.modes.button(int(bool(saved.get("copy")))).setChecked(True)
+        # (the card the player clicked; None: the install's own choice, else the .nup read in place)
+        self.picked = saved.get("files") or ("copy" if saved.get("copy") else None)
+        self.modes.button(0).setChecked(True)
+        self.choose_files()
         label(fields, "BUILD WORKSPACE", "section")
         self.portable = QCheckBox("Store the build workspace in the install folder")
         self.portable.setChecked(bool(saved.get("portable", True)))
@@ -460,7 +466,7 @@ class Builder(QWidget):
         try:
             self.config.mkdir(mode=0o700, parents=True, exist_ok=True)
             data = dict(game=self.game, out=str(self.folder), copy=self.modes.checkedId() == 1,
-                        portable=self.portable.isChecked())
+                        files=self.picked, portable=self.portable.isChecked())
             temp = self.settings.with_suffix(".tmp")
             temp.write_text(json.dumps(data), encoding="utf-8")
             temp.replace(self.settings)
@@ -479,13 +485,43 @@ class Builder(QWidget):
             version = stamp.get("version", "")
             built = stamp.get("built", "")
             self.installed_version.setText(" · ".join(filter(None, [version, "Built " + built if built else ""])))
-            source = stamp.get("game")
-            if not self.game and source and Path(source).exists():
-                self.game = source
+            source = self.stamp_game(stamp)
+            if not self.game and source and source.exists():
+                self.game = str(source)
+                self.choose_files()
         self.refresh_buttons()
         short(self.path, str(self.folder), max(320, self.width() - 470))
         short(self.workspace, str(self.work()), self.width() - 360)
         self.step(1 if self.valid else 0)
+
+    def stamp_game(self, stamp):
+        """The game an install was built from: a direct-read one names a .nup inside it relative to its own folder"""
+        source = stamp.get("game")
+        return self.folder / source if source else None   # (an absolute path stays itself)
+
+    def files_choice(self):
+        return ("link", "copy", "direct")[max(0, self.modes.checkedId())]
+
+    def pick(self, mode):
+        self.picked = ("link", "copy", "direct")[mode]
+        self.save()
+
+    def choose_files(self):
+        """A .nup is read in place unless the player or the install in this folder chose otherwise. Reading it needs a
+        .nup: with an extracted folder the choice is linking, as before"""
+        card = self.modes.button(2)
+        card.setEnabled(self.game.lower().endswith(".nup") and not Path(self.game).is_dir())
+        card.setToolTip("Needs your game as a .nup file. Nothing is unpacked: the game reads its files from the .nup, so "
+                        "keep it. Put the .nup inside the game folder to be able to move both together.")
+        try:
+            lines = (self.folder / "wondershot_version.txt").read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            lines = []
+        installed = dict(line.split("=", 1) for line in lines if "=" in line).get("files")
+        choice = self.picked or installed or "direct"
+        if choice == "direct" and not card.isEnabled():
+            choice = "link"
+        self.modes.button({"copy": 1, "direct": 2}.get(choice, 0)).setChecked(True)
 
     def refresh_buttons(self):
         """Update when this Builder is a newer release than the install, Rebuild when the choices differ, else Play."""
@@ -495,12 +531,13 @@ class Builder(QWidget):
         except (OSError, UnicodeError):
             lines = []
         stamp = dict(line.split("=", 1) for line in lines if "=" in line)
-        version, files, source = (stamp.get(k, "") for k in ("version", "files", "game"))
+        version, files = (stamp.get(k, "") for k in ("version", "files"))
+        source = self.stamp_game(stamp)
         tagged = self.launcher.builder.BUILDER_TAG.fullmatch
         # (a build from source has no release to compare: it can always be built again)
         outdated = not (tagged(version) and tagged(self.version)) or self.launcher.builder.newer(self.version, version)
-        changed = bool(files and files != ("copy" if self.modes.checkedId() == 1 else "link")
-                       or self.valid and source and Path(source).resolve() != Path(self.game).resolve())
+        changed = bool(files and files != self.files_choice()
+                       or self.valid and source and source.resolve() != Path(self.game).resolve())
         self.current = installed and not outdated and not changed
         self.build.setText("BUILD WONDERSHOT" if not installed else "UPDATE WONDERSHOT" if outdated else
                            "REBUILD WONDERSHOT" if changed else "PLAY")
@@ -531,15 +568,35 @@ class Builder(QWidget):
     def change(self):
         path = QFileDialog.getExistingDirectory(self, "Choose where Wondershot goes", str(self.folder.parent))
         if path:
-            self.folder = Path(path).resolve()
+            before, self.folder = self.folder, Path(path).resolve()
+            # (the game's own .nup, put into the folder first so that both can be moved together)
+            own = Path(self.game).resolve() if self.game.lower().endswith(".nup") else None
             if not (self.folder / "wonder").is_file() and any(
-                    p.name != "build-workspace" or not p.is_dir() for p in self.folder.iterdir()):
+                    (p.name != "build-workspace" or not p.is_dir()) and not (own and (p == own or p in own.parents))
+                    for p in self.folder.iterdir()):
                 self.folder /= "Wondershot"
             previous = self.game
+            self.follow_install(before)
+            self.choose_files()
             self.refresh()
             self.save()
             if not previous and self.game:
                 self.check(self.game)
+
+    def follow_install(self, before):
+        """A direct-read install keeps its choice, and one holding its own .nup (moved, or copied) builds from that .nup"""
+        try:
+            lines = (self.folder / "wondershot_version.txt").read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            return
+        stamp = dict(line.split("=", 1) for line in lines if "=" in line)
+        if stamp.get("files") != "direct":
+            return
+        source = self.stamp_game(stamp)
+        moved = not self.game or not Path(self.game).is_file() or before in Path(self.game).parents
+        self.picked = None
+        if source and source.is_file() and moved and str(source) != self.game:
+            self.check(str(source))
 
     def clear_cache(self):
         work = self.work()
@@ -558,6 +615,7 @@ class Builder(QWidget):
         if self.busy:
             return
         self.game = str(path)
+        self.choose_files()
         self.drop.setText("Your game")
         short(self.source, self.game, self.width() - 405)
         self.verdict("Checking your game…")
@@ -585,7 +643,7 @@ class Builder(QWidget):
         except OSError:
             pass
         self.execute(["--game", self.game, "--out", str(self.folder), "--work", str(self.work()),
-                      "--jobs", str(self.args.jobs), "--game-files", "copy" if self.modes.checkedId() else "link"], False)
+                      "--jobs", str(self.args.jobs), "--game-files", self.files_choice()], False)
 
     def execute(self, args, checking):
         if self.process:

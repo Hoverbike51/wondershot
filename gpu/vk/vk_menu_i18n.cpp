@@ -235,7 +235,10 @@ bool game_lang_installed(int index) {
         std::string folder(exe, n < MAX_PATH ? n : 0);
         folder.erase(folder.find_last_of("\\/") + 1);
         std::array<bool, HOS_GAME_LANG_COUNT> out{};
-        for (int i = 0; i < HOS_GAME_LANG_COUNT; i++) out[i] = hos_game_lang_installed(i, (folder + "romfs").c_str());
+        // (the host knows where the game's files are: a folder, or the .nup of a direct-read build)
+        for (int i = 0; i < HOS_GAME_LANG_COUNT; i++)
+            out[i] = host && host->lang_installed ? host->lang_installed(i) != 0
+                                                  : hos_game_lang_installed(i, (folder + "romfs").c_str()) != 0;
         return out;
     }();
     return installed[std::clamp(index, 0, HOS_GAME_LANG_COUNT - 1)];

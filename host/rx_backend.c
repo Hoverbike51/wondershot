@@ -3,6 +3,7 @@
    Vulkan device leaves the wgr_* stand-ins in place (host/rx_nowgpu.c, host/posix/linux_stubs.c: once the WebGPU
    renderer's functions, gpu/render, which is built no more), and nothing is drawn (logged). */
 #include "hos.h"
+#include "romfs.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -392,6 +393,16 @@ int hos_mouse_pointer(MkwVkPointer *out);   /* display.c, posix/display_sdl.c */
 int hos_sdl_gyro_status(void);   /* pad_sdl.c */
 extern const char *hos_romfs_dir;   /* nn_fs.c, set by hos_main.c */
 static const char *host_romfs_dir(void) { return hos_romfs_dir; }
+static int64_t host_romfs_file(const char *path, void *buf, int64_t cap) {   /* (MkwVkHost.romfs_file) */
+    if (!hos_romfs_indexed(path)) return -1;
+    HosRomfsFile *f = hos_romfs_open(path);
+    if (!f) return 0;
+    int64_t n = (int64_t)hos_romfs_file_size(f);
+    if (buf && n <= cap && hos_romfs_file_read(f, 0, buf, (uint64_t)n) != n) n = 0;
+    hos_romfs_file_close(f);
+    return n;
+}
+int hos_lang_installed(int index);   /* nn_applet.c */
 const char *hos_options_file(void);   /* options_path.c */
 
 #ifdef _WIN32
@@ -506,6 +517,7 @@ static const MkwVkHost vk_host = {
     hos_sdl_pad_info, hos_sdl_player_wanted,   /* (version 43) */
     host_wonder_wide_size,
     host_wonder_wide_ui,
+    host_romfs_file, hos_lang_installed,   /* (version 46) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

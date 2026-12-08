@@ -84,8 +84,17 @@ static HANDLE CreateFileA(const char *p, DWORD a, DWORD s, void *sa, DWORD d, DW
     held_in_create = held;
     return create_ok ? (HANDLE)(intptr_t)0x1234 : INVALID_HANDLE_VALUE;
 }
+/* a direct-read game's open (host/romfs.h): a compressed file of the .nup is decoded in it */
+typedef struct HosRomfsFile HosRomfsFile;
+static int indexed_path, held_in_rom;
+static int hos_romfs_indexed(const char *p) { (void)p; return indexed_path; }
+static HosRomfsFile *hos_romfs_open(const char *p) {
+    (void)p;
+    held_in_rom = held;
+    return create_ok ? (HosRomfsFile *)(intptr_t)0x5678 : NULL;
+}
 struct SaveWrite;
-typedef struct { HANDLE h; int writable; char path[HOS_FS_PATH]; SaveWrite *save; } Handle;
+typedef struct { HosRomfsFile *rom; HANDLE h; int writable; char path[HOS_FS_PATH]; SaveWrite *save; } Handle;
 #ifndef _WIN32
 static int save_writes_open;
 // This fixture only opens ROM files. Staging a save here would be a regression.
@@ -105,7 +114,7 @@ static uint64_t open_file(const char *path, int mode, int core) {
     Ctx c;
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)&handle, c.x[1] = (uint64_t)(uintptr_t)path, c.x[2] = (uint64_t)mode;
-    held = core, takes = 0, held_in_path = held_in_create = -1;
+    held = core, takes = 0, held_in_path = held_in_create = held_in_rom = -1;
     imp__ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci(&c);
     return c.x[0];
 }
@@ -151,6 +160,13 @@ int main(void) {
 
     r = open_file("rom:/a.bin", 1, 0);
     check(r == 0 && held == 0 && takes == 0, "a thread that held no core takes none");
+
+    indexed_path = 1;
+    r = open_file("rom:/Pack/a.pack.zs", 1, 1);
+    check(r == 0 && held_in_rom == 0 && held_in_create == -1 && held == 1, "a file in the .nup: opened without the core");
+    create_ok = 0;
+    r = open_file("rom:/missing.bin", 1, 1);
+    check(r == R_PATH_NOT_FOUND && held_in_rom == 0 && held_in_create == -1 && held == 1, "not in the .nup: the core back");
     if (!bad) puts("ok");
     return bad;
 }
