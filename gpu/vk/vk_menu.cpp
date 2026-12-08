@@ -126,7 +126,8 @@ enum MenuTab {
     TAB_MODS = 5,    // (the mods folder's mods and their cheats, shown when there are mods: draw_mods)
     TAB_DEBUG = 6,   // (the OoT debug tools, a tab of their own)
     TAB_ONLINE = 7,
-    TAB_COUNT = 8,
+    TAB_CHEATS = 8,  // (Wonder: gpu/vk/menu/cheats.cpp)
+    TAB_COUNT = 9,
     TAB_MOTION = TAB_COUNT,   // (longshot: not a tab of the strip, the Motion page that the Controls tab's Motion row
                               // opens: one past the strip's tabs, so a tab added before TAB_COUNT moves it along)
     TAB_FPS_DEV = TAB_MOTION + 1,   // (longshot: not a tab either, the FPS counter's Dev lines page, from the Gameplay tab)
@@ -415,9 +416,9 @@ constexpr int kCoreRows = sizeof core::rows / sizeof core::rows[0];
 const char* (ini_key)(const Row& r);   // (spelled apart from its definition: the checks cut that by its text)
 /// The model's page for each MenuTab: the strip's tabs, then the pages a row opens
 const char* const kTabIds[TAB_PAGE + 1] = {"graphics", "audio",  "gameplay",    "controls",     "nfc",
-                                           "mods",     "debug", "online", "motion",      "fps_details",  "controls_page"};
+                                           "mods",     "debug", "online", "cheats", "motion",      "fps_details",  "controls_page"};
 const char* const kTabLabels[TAB_PAGE + 1] = {"Graphics", "Audio", "Gameplay", "Controls",            "NFC",
-                                              "Mods",     "Debug", "Online", "Motion",   "FPS counter details", "Controls"};
+                                              "Mods",     "Debug", "Online", "Cheats", "Motion",   "FPS counter details", "Controls"};
 int page_tab(const char* id);   // (a page's MenuTab by its id: below)
 // (rows modules describe, headings included; past it a row is left out, and logged. Every row is a module's: 110 of them
 // when the last moved, so room to grow; tests/test_menu_module_slots.py keeps the menu within it)
@@ -1725,7 +1726,7 @@ float scroll_at[TAB_FPS_DEV + 2];   // (the first row shown, eased toward the se
                                    // the Controls page: kControlsSlot)
 constexpr int kControlsSlot = TAB_FPS_DEV + 1;
 int wheel_rows[TAB_FPS_DEV + 2];   // (the mouse wheel's notches since the last drawing, a slot each: scroll_rows scrolls by them)
-int scrolled_to[TAB_FPS_DEV + 2] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // (the selection scroll_rows last brought into view)
+int scrolled_to[TAB_FPS_DEV + 2] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // (the selection scroll_rows last brought into view)
 float scroll_want[TAB_FPS_DEV + 2];   // (where scroll_at is going: the wheel moves it, a new selection too)
 float ease_step = 0;     // (this drawing's share of the way: the time since the last one)
 
@@ -2296,7 +2297,7 @@ void bug_report_save() {
 }
 namespace {   // (#1633: the anonymous namespace again, after what the modules ask)
 
-const char* const tab_titles[TAB_COUNT] = {"Graphics", "Audio", "Gameplay", "Controls", "NFC", "Mods", "Debug", "Online"};
+const char* const tab_titles[TAB_COUNT] = {"Graphics", "Audio", "Gameplay", "Controls", "NFC", "Mods", "Debug", "Online", "Cheats"};
 inline const char* tab_title(int t) { return t >= 0 && t < TAB_COUNT ? tab_titles[t] : "Settings"; }
 inline bool cheat_is_toggle(int c) { return c == 0 || c == 1 || c == 7; }
 
@@ -4389,7 +4390,13 @@ static void menu_output_rebuilt(uint32_t width, uint32_t height) {
 
 std::atomic<int> wonder_menu_sdr{1};   // (Wonder build, HOS_OPT_WONDER_MENU: the Title stage, from the start)
 bool wonder_menu_sdr_now() { return wonder_menu_sdr.load(std::memory_order_relaxed) != 0; }
+std::atomic<int> wonder_online_active{0};   // (HOS_OPT_WONDER_ONLINE: the Cheats tab's rows are locked)
+bool menu_wonder_online() { return wonder_online_active.load(std::memory_order_relaxed) != 0; }
 void menu_option_set(int id, int value) {
+    if (id == HOS_OPT_WONDER_ONLINE) {
+        if (wonder_online_active.exchange(value, std::memory_order_relaxed) != value) menu_refresh = true;
+        return;
+    }
     if (id == HOS_OPT_WONDER_MENU) {
         if (wonder_menu_sdr.exchange(value, std::memory_order_relaxed) != value)
             logf("vk: Wonder HDR: %s", value ? "the title's menus: SDR" : "in play: HDR highlights and grading");
@@ -4427,8 +4434,8 @@ void menu_option_set(int id, int value) {
 // its own thread: menu_mu keeps them apart from menu_tick (the present's thread) and from menu_option_set (the game's)
 bool bridge_row(int i) { return rows[i].value && !rows[i].heading && rows[i].cheat < 0 && row_shown(i); }
 void bridge_fill(int i, MkwVkSetting* out) {
-    static const char* const tabs[] = {"graphics", "audio", "gameplay", "controls", "nfc", "mods", "debug", "online", "motion",
-                                       "gameplay", "controls"};
+    static const char* const tabs[] = {"graphics", "audio", "gameplay", "controls", "nfc", "mods", "debug", "online", "cheats",
+                                       "motion", "gameplay", "controls"};
     static_assert(sizeof tabs / sizeof tabs[0] == TAB_PAGE + 1, "a name for each MenuTab");
     const Row& r = rows[i];
     *out = MkwVkSetting{};

@@ -62,6 +62,9 @@ enum { HOS_OPT_WONDER_HDR_WINDOW = 900 };
    select) is loaded. Its menus stay SDR: the final copy clamps at SDR white and the grading is off. The game's menu art has values
    past 1.0 (its own HDR mode) that the 8-bit window clipped */
 enum { HOS_OPT_WONDER_MENU = 901 };
+/* (Wonder build) the Cheats tab's Yoshi & Nabbit damage (host/wonder_damage.c): 0 off, 1 one hit, 2 two hits. And
+   HOS_OPT_WONDER_ONLINE, set by the host (nn_vi.c): 1 while online play is active, which locks the cheats */
+enum { HOS_OPT_WONDER_PLAYER_DAMAGE = 902, HOS_OPT_WONDER_ONLINE };
 /* Gameplay's vertical field of view, percent of the game's current angle; 100 is unchanged. */
 /* Walk mode and Walk speed use 49 and 50. */
 enum { HOS_OPT_FOV = 51 };

@@ -346,6 +346,7 @@
 
 [same de]
 # words and button names this language writes as English does (read one by one)
+"Cheats"
 "Audio"
 "Auto"
 "Auto (FSR 3.1 FG)"
@@ -403,6 +404,7 @@
 
 [same nl]
 # words and button names this language writes as English does (read one by one)
+"Cheats"
 " (native)"
 " pipelines) in "
 "Audio"

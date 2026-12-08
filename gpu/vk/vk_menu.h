@@ -139,6 +139,7 @@ struct Options {
                           // 6 Auto (this PC), kAutoPreset (its tier: budget)
     int budget = 0;       // inherited preset tier for the Ocarina of Time shadow setting; 0 uses the hardware tier
     int audio_output = 0; // (longshot) the speakers the game mixes for: 0 Auto (the default output's), 1 Stereo, 2 5.1, 3 Mono; layout read at the start (host/nn_audio.c; HOS_AUDIO_CHANNELS)
+    int player_damage = 0;   // (Wonder, the Cheats tab) Yoshi & Nabbit damage: 0 off, 1 one hit, 2 two hits (host/wonder_damage.c)
     int discord = 1;   // (longshot) the Discord status (host/discord_rpc.c): 1 on, shown while a Discord client runs on this PC
     int debug_tools = 0;   // (longshot) the Debug tab's tools (flight, free camera, teleport, inventory): 0 off; HOS_OOT_CHEATS=1 also turns them on
     int volume = 100;     // (longshot) the game's sound in percent, 0 to 100 (host/nn_audio.c: HOS_OPT_VOLUME, 27)

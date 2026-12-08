@@ -8180,6 +8180,7 @@ void fill_replay_table(MkwVkRenderer& t) {
         if (id == HOS_OPT_CHEAT_SPEED) return menu_link_speed();
         if (id == HOS_OPT_HDR_NATIVE) return dev.hdr && menu_hdr_running() == 2;
         if (id == HOS_OPT_WONDER_HDR_WINDOW) return wonder_hdr_window_wanted() ? 1 : 0;
+        if (id == HOS_OPT_WONDER_PLAYER_DAMAGE) return opts.player_damage;
         if (id == HOS_OPT_HDR_TONEMAP) return scene_tonemap_on();
         if (id == HOS_OPT_HDR_PEAK) return std::clamp(opts.hdr_peak, 400, 10000);
         if (id == HOS_OPT_HDR_WHITE) return std::clamp(opts.hdr_white, 80, 500);

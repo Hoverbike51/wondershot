@@ -254,8 +254,11 @@ void hos_wonder_event_tick(void) {
 void hos_wonder_online_room(int active) {
     if (active == wonder_online_hold) return;
     wonder_online_hold = active;
+    void rx_option_set(int id, int value);
+    rx_option_set(HOS_OPT_WONDER_ONLINE, active);   /* (the Cheats tab locks) */
     hos_log("vi: Local Wireless %s", active ? "in use" : "stopped");
 }
+int hos_wonder_online_now(void) { return wonder_online_hold; }
 static int wonder_event_hold(void) {
     const int64_t at = __atomic_load_n(&wonder_event_at, __ATOMIC_RELAXED);
     const int on = at && hos_now_ns() - at < 250000000;

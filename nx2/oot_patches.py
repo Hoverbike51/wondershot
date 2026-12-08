@@ -681,6 +681,57 @@ def patch_wonder_step_info(s):
     return out
 
 
+# (Wonder) The Cheats tab's Yoshi & Nabbit damage (host/wonder_damage.c). The damage reaction component applies a pending
+# hit in two places, its update f_80434490 and f_80d244f0 (a hit applied at once): both load the cost (+0x90), take it from
+# the health (+0x38) and act on the reaction. The host sees the hit just before that. f_80434490's entry is its per-frame
+# tick, f_80436180 the component's reset to full health, f_804f6a60 an item's "a player got me" check.
+WONDER_DAMAGE_COST = ("    { uint64_t _r = (uint64_t)(int64_t)(int16_t)recomp_load16(c,c->x[19] + 144); "
+                      "_r &= 0xFFFFFFFFULL; c->x[8] = _r; }\n")
+WONDER_DAMAGE_RESET_SIG = ("    c->x[8]=recomp_load16(c,c->x[0] + 60);\n"
+                           "    { uint64_t _r = ((uint64_t)0 | ((c->x[0]) << 0)); c->x[19] = _r; }\n"
+                           "    recomp_store16(c,c->x[0] + 56,c->x[8]);\n")
+WONDER_DAMAGE_ITEM_SIG = ("    c->x[8]=recomp_load8(c,c->x[0] + 64);\n"
+                          "if (((c->x[8] >> 0) & 1)) { goto L_804f6a9c; }\n")
+# (function, the label the call goes after (None: the function's start), the code that must be there, the call)
+WONDER_DAMAGE_SITES = (
+    (0x80434490, None, "L_80435918:;\n" + WONDER_DAMAGE_COST,
+     "hos_wonder_damage_tick(c, c->x[0], g_module_base + 0x83b22fa0ULL);"),
+    (0x80434490, "L_80435918:;\n", "L_80435918:;\n" + WONDER_DAMAGE_COST, "hos_wonder_damage_hit(c, c->x[19]);"),
+    (0x80d244f0, "L_80d246b0:;\n", "L_80d246b0:;\n" + WONDER_DAMAGE_COST, "hos_wonder_damage_hit(c, c->x[19]);"),
+    (0x80436180, None, WONDER_DAMAGE_RESET_SIG, "hos_wonder_damage_reset(c, c->x[0]);"),
+    (0x804f6a60, None, WONDER_DAMAGE_ITEM_SIG, "hos_wonder_item_get(c, c->x[0]);"),
+)
+WONDER_DAMAGE_DECL = ("extern void hos_wonder_damage_tick(Ctx *, uint64_t, uint64_t);\n"
+                      "extern void hos_wonder_damage_hit(Ctx *, uint64_t);\n"
+                      "extern void hos_wonder_damage_reset(Ctx *, uint64_t);\n"
+                      "extern void hos_wonder_item_get(Ctx *, uint64_t);\n")
+
+
+def patch_wonder_player_damage(s):
+    patched = False
+    for addr, label, sig, call in WONDER_DAMAGE_SITES:
+        head = "void f_%x(Ctx *__restrict A64_NOESC c) {\n" % addr
+        start = s.find(head)
+        if start < 0:
+            continue
+        end = s.find("\nvoid f_", start + len(head))
+        if end < 0:
+            end = len(s)
+        body = s[start:end]
+        line = "    " + call + "\n"
+        if line in body:
+            continue
+        anchor = head if label is None else label
+        if body.count(anchor) != 1 or sig not in body:
+            raise RuntimeError("Wonder player damage: f_%x changed shape" % addr)
+        at = start + body.index(anchor) + len(anchor)
+        s = s[:at] + line + s[at:]
+        patched = True
+    if patched and WONDER_DAMAGE_DECL not in s:
+        s = s.replace('#include "a64.h"\n', '#include "a64.h"\n' + WONDER_DAMAGE_DECL, 1)
+    return s
+
+
 # GetSnakePoleInfo (the Wonder's snake poles, Pole Block Passage) builds the pole's shape from
 # the tip's path: once the tip is 0.5 from the last bend, f_81768c30 classifies the tip's move
 # since the previous update (atan2 of current - previous, +84) into four directions, and a new
@@ -2156,6 +2207,10 @@ def patch_file(s, name, protect_hearts=False):
     if held != out:
         lines.append("oot_patches: Wonder held-condition waits use fractional ticks in " + name)
         out = held
+    player_damage = patch_wonder_player_damage(out)
+    if player_damage != out:
+        lines.append("oot_patches: Wonder Yoshi & Nabbit damage cheat in " + name)
+        out = player_damage
     wonder_float = patch_wonder_float(out)
     if wonder_float != out:
         lines.append("oot_patches: Wonder high-FPS float in " + name)
