@@ -40,4 +40,36 @@ with tempfile.TemporaryDirectory() as tmp:
     source.write_text(program, encoding='utf-8')
     subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+
+# Every window gets the float format, not only the first: the Window aspect makes a new one at each resize.
+host = (root / 'host/nvn_native.c').read_text(encoding='utf-8')
+window = host[host.index('static uint64_t wonder_hdr_tex[4];'):host.index('/* (Wonder HDR) a render target view')]
+program = r"""
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+enum { NVN_FORMAT_RGBA8 = 0x24, NVN_FORMAT_RGBA8_SRGB = 0x25, NVN_FORMAT_R11G11B10F = 0x3f };
+struct nvn_tex { struct { int format, width, height; } d; };
+struct nvn_win { int ntex; uint64_t tex[4]; };
+static nvn_tex textures[6];
+static const nvn_tex *win_tex(const nvn_win *o, int i) { return &textures[o->tex[i]]; }
+static int saved;
+int rx_option(int, int otherwise) { return otherwise; }
+int hos_ini_option(const char *, int) { return saved; }
+#define hos_log(...) ((void)0)
+WINDOW
+int main() {
+  for (auto &t : textures) t = {{NVN_FORMAT_RGBA8_SRGB, 16, 16}};
+  const nvn_win first{3, {0, 1, 2}}, resized{3, {3, 4, 5}};
+  saved = 2; wonder_hdr_window(&first);
+  saved = 0; wonder_hdr_window(&resized);   // the menu's choice waits for a restart
+  for (auto &t : textures) assert(t.d.format == NVN_FORMAT_R11G11B10F);
+  assert(wonder_hdr_tex[0] == 3 && wonder_hdr_tex[2] == 5);
+}
+""".replace('WINDOW', window)
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp)/'window.cpp'; exe = Path(tmp)/'window.exe'
+    source.write_text(program, encoding='utf-8')
+    subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++20', str(source), '-o', str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
 print('PASS: HDR remains in its startup mode until restart, in both directions')

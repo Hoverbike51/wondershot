@@ -2760,24 +2760,28 @@ static void detached_probe_capture(Ctx *c, const nvn_win *win);
    R11G11B10F (same 4 bytes a pixel, so the guest's storage still lines up). The game's final copy (prog b7914ae65792d0c8) has no
    saturate, so the float scene's highlights past 1.0 from the replaced tone mapper (shader_overrides/hdr/) reach the window, and
    the UI drawn after it lands linear, as in SuperWonders' RGBA16F window. The present pass (vk_replay.cpp present_wonder_hdr,
-   hdr_encode.comp mode 2) maps it to HDR10. Applied once, when the window is made: turning HDR on or off takes a restart */
+   hdr_encode.comp mode 2) maps it to HDR10. Decided once and applied to every window made (Window aspect makes a new one at
+   each resize): turning HDR on or off takes a restart */
 static uint64_t wonder_hdr_tex[4];
-static int wonder_hdr_decided;
+static int wonder_hdr_decided, wonder_hdr_float;
 static void wonder_hdr_window(const nvn_win *o) {
     int rx_option(int id, int otherwise);
     int hos_ini_option(const char *key, int otherwise);   /* (nn_applet.c) */
-    if (wonder_hdr_decided) return;
     /* (from the options file, before the game draws anything into the window: switched later, the window's old RGBA8 images
        stay at its address and the present picked them on alternate frames (vk_texture.cpp texture_for_present). The renderer is
        not attached yet when the game makes its window, so rx_option can't be asked) */
-    const int want = hos_ini_option("hdr", 0) == 2;
+    if (!wonder_hdr_decided) {
+        wonder_hdr_decided = 1;
+        wonder_hdr_float = hos_ini_option("hdr", 0) == 2;
+        hos_log("nvn: Wonder HDR: window textures %s", wonder_hdr_float ? "to be float" : "kept (HDR off)");
+    }
     (void)rx_option;
-    wonder_hdr_decided = 1;
-    hos_log("nvn: Wonder HDR: window textures %s", want ? "to be float" : "kept (HDR off)");
-    if (!want) return;
+    if (!wonder_hdr_float) return;
+    memset(wonder_hdr_tex, 0, sizeof wonder_hdr_tex);   /* (the window before this one's) */
     for (int i = 0; i < o->ntex && i < 4; i++) {
         nvn_tex *t = (nvn_tex *)win_tex(o, i);
-        if (t->d.format != NVN_FORMAT_RGBA8_SRGB && t->d.format != NVN_FORMAT_RGBA8) continue;
+        if (t->d.format != NVN_FORMAT_RGBA8_SRGB && t->d.format != NVN_FORMAT_RGBA8 &&
+            t->d.format != NVN_FORMAT_R11G11B10F) continue;
         t->d.format = NVN_FORMAT_R11G11B10F;
         wonder_hdr_tex[i] = o->tex[i];
         if (!i) hos_log("nvn: Wonder HDR: window textures made R11G11B10F (%dx%d)", (int)t->d.width, (int)t->d.height);
