@@ -22,6 +22,7 @@
 #include "shadow_slot.h"   /* (the storage a character's shadow map reserves) */
 #include "../gpu/render/rx_nvn.h"
 #include "../gpu/vk/vk_api.h"   /* (HOS_OPT_RENDER_THREAD: the present poll, nvnEventGetValue) */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

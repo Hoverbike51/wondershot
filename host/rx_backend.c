@@ -341,7 +341,7 @@ static uint64_t host_guest_alloc(uint64_t size) {
 void hos_watch_guest_writes(const uint8_t *data, uint64_t size);   /* nvn_native.c */
 static void host_watch_guest_writes(uint64_t guest, uint64_t size) { hos_watch_guest_writes(hos_guest_base() + guest, size); }
 static float host_aspect_ratio(void) {
-#if defined(__linux__) && !defined(A64_MEM_ZERO)
+#if !defined(A64_MEM_ZERO)
     extern int hos_wonder_window_aspect;
     uint64_t hos_wonder_live_pixels(void);
     /* Fit the frame's live crop, not the startup camera aspect. During a resize

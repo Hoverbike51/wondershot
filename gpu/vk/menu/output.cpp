@@ -204,13 +204,7 @@ std::string monitor_shape() {
 }
 /// The Aspect ratio row's values: output_shapes' places, the monitor's own marked; where monitor_shape is not known, one more
 /// after them, Monitor's shape (ultrawide=1 with a 16:9 size, as host/hos_main.c takes the screen's shape), as on main
-int aspect_window_value() {
-#if defined(__linux__)
-    return (int)output_shapes().size();
-#else
-    return -1;
-#endif
-}
+int aspect_window_value() { return (int)output_shapes().size(); }
 int aspect_monitor_value() { return monitor_shape().empty() && aspect_window_value() < 0 ? (int)output_shapes().size() : -1; }
 int aspect_last() {
     return std::max(aspect_window_value(), (int)output_shapes().size() - 1);

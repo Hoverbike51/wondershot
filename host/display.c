@@ -23,6 +23,7 @@ void rx_close_asked(void);   /* host/rx_backend.c */
 #include "../gpu/vk/vk_api.h"
 #include "display_pointer.h"
 #include "fullscreen_monitor.h"
+#include "hos_wide_size.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -403,6 +404,31 @@ void hos_display_paste(void) {
     if (hwnd) PostMessageA(hwnd, WM_APP + 12, 0, 0);
 }
 
+/* Window aspect (as host/posix/display_sdl.c): the game's picture follows the client area. */
+static uint64_t wonder_window_pixels;
+static volatile uint64_t wonder_live_pixels;
+uint64_t hos_wonder_live_pixels(void) { return __atomic_load_n(&wonder_live_pixels, __ATOMIC_ACQUIRE); }
+static void wonder_live_publish(int w, int h) {   /* (a minimised window has no size: the last one stays) */
+    if (w > 0 && h > 0 && wonder_window_pixels)
+        __atomic_store_n(&wonder_live_pixels, (uint64_t)(unsigned)h << 32 | (unsigned)w, __ATOMIC_RELEASE);
+}
+/* The size to start the game with, 0 when Window is not chosen. Asked before the window exists: the screen's
+   for a fullscreen start, else the window's default; WM_SIZE then gives the real one. */
+uint64_t hos_wonder_window_pixels(void) {
+    int hos_ini_option(const char *, int);
+    if (env_on("HOS_HEADLESS") || !(getenv("HOS_WINDOW_ASPECT") ? env_on("HOS_WINDOW_ASPECT")
+                                    : hos_ini_option("ultrawide", 0) == HOS_WONDER_WINDOW_ASPECT))
+        return 0;
+    int w = 1280, h = 720, ew = 0, eh = 0;
+    if (getenv("HOS_WINDOW_SIZE") && sscanf(getenv("HOS_WINDOW_SIZE"), "%dx%d", &ew, &eh) == 2 && ew >= 64 && eh >= 64)
+        w = ew, h = eh;
+    hos_monitor_prepare();
+    if (hos_monitor_start_fullscreen() && hos_monitor_screen_size(&ew, &eh)) w = ew, h = eh;
+    wonder_window_pixels = (uint64_t)(unsigned)h << 32 | (unsigned)w;
+    wonder_live_publish(w, h);
+    return wonder_window_pixels;
+}
+
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEMOVE: {
@@ -583,6 +609,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         pointer_update(w, 0, 0);
         break;
     case WM_SIZE:
+        wonder_live_publish(LOWORD(lp), HIWORD(lp));
         pointer_update(w, 0, 0);
         if (mouse_captured) { mouse_capture(w, 0); mouse_capture(w, 1); }
         if (renderer) rx_resize(LOWORD(lp), HIWORD(lp));

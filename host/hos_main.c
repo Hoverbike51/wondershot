@@ -2012,7 +2012,7 @@ static void wonder_wide_init(size_t image_size, unsigned width, unsigned height)
        the horizontal bounds of the orthographic gameplay camera. */
     const size_t aspect_offset = 0x2c71b14;
     int follow_window = 0;
-#if defined(__linux__) && !defined(A64_MEM_ZERO)
+#if !defined(A64_MEM_ZERO)
     uint64_t hos_wonder_window_pixels(void);
     const uint64_t pixels = hos_wonder_window_pixels();
     if (pixels) {
@@ -2703,9 +2703,6 @@ void hos_wonder_map_live_aspect(Ctx *c) {
 }
 
 /* Drive the game's own render-size routine 0x801ac330 in Window mode. */
-#if !defined(__linux__)
-uint64_t hos_wonder_live_pixels(void) { return 0; }
-#endif
 uint64_t hos_wonder_window_ready(void);   /* (nvn_native.c) the window textures' size now, h << 32 | w; 0 before the first present */
 uint64_t hos_wonder_arena_take_high(void);   /* (nvn_native.c) the scene arena's highest end used since the last call */
 uint64_t hos_wonder_arena_take_peak(uint64_t *n);   /* (nvn_native.c) the most the arena's live textures held since the last call */

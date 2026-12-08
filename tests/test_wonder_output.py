@@ -27,7 +27,7 @@ static uint8_t *A64_MEM = memory;
 static uint64_t hos_wonder_wide_size, hos_wide_out;
 static float hos_wide_ratio, hos_aspect_ratio;
 static int handheld, follow, sw, sh;
-/* Window mode (Linux): the drawable at the start, 0 when it is not chosen */
+/* Window mode: the drawable at the start, 0 when it is not chosen */
 static uint64_t window_pixels;
 static int hos_wonder_window_aspect;
 static float wonder_tall_scale = 1.0f, wonder_view_ratio = 16.0f / 9.0f;
@@ -100,12 +100,10 @@ int main(void) {
     check(5120, 2880, 0, 5120, 2880, 3840, 2160);
     check(2560, 1440, 1, 0, 0, 2560, 1440);
     check(0, 0, 1, 3440, 1440, 0, 0);
-#ifdef __linux__
     window_pixels = (uint64_t)1080 << 32 | 2560;   /* the drawable decides, not the size or the screen */
     check(1920, 1080, 0, 1920, 1080, 2560, 1080);
     assert(hos_wonder_window_aspect == 1 && wonder_view_ratio == 2560.0f / 1080);
     window_pixels = 0, hos_wonder_window_aspect = 0;
-#endif
     handheld = 1;
     check(2560, 1440, 1, 3440, 1440, 0, 0);
     return 0;
