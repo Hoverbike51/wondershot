@@ -81,6 +81,7 @@
 #include "menu/pipeline_list.h"   // (Save my pipeline list's, still used here: its worker finished, its line measured)
 #include "menu/nfc.h"   // (the NFC module's, still used here: its tags listed when the menu opens, a scan followed)
 #include "menu/framegen.h"   // (the frame generation module's, still used here: the pipeline share's line, set_row, row_fixed)
+#include "menu/yoshi.h"   // (the Yoshi colour rows', used here: their hex fields, swatch and line of the options file)
 #include "auto_settings.h"
 #include "menu_restart.h"
 #include "threaded_rendering.h"   // (the Threaded rendering row's rule, and the one gate over its Auto)
@@ -1056,6 +1057,7 @@ void save() {
             mine |= key == "vram_budget";
             mine |= key == "quality_preset" || key == "weak_laptop_mip_trim";
             mine |= key == "gpu_device_id";   // (the GPU device row's card: written below)
+            mine |= yoshi_key(key.c_str());   // (the Yoshi colours: written below)
             for (const Row& r : rows)
                 if (!mine && r.value && key == ini_key(r)) mine = true;
             if (!mine) others += line, others += others.back() == '\n' ? "" : "\n";
@@ -1077,10 +1079,11 @@ void save() {
                     v >= 0 && v == aspect_window_value() ? HOS_WONDER_WINDOW_ASPECT : aspect_follows_host(v) ? 1 : 0;
                 fprintf(f, "%s=%d\n", ini_key(r), setting);
             } else if (r.value && r.value != &opts.game_lang && r.value != &output_pick && r.value != &monitor_pick &&
-                       r.value != &opts.ctl_player) { // Device choices are saved by ID below. (The Controls page's player: not saved)
+                       r.value != &opts.ctl_player && !yoshi_transient(r.value)) { // Device choices are saved by ID below. (The Controls page's player: not saved)
                 fprintf(f, "%s=%d\n", ini_key(r), saved_value(r.value));
             }
         }
+        yoshi_save(f);
         if (!mic_want.empty()) fprintf(f, "microphone_device=%s\n", mic_want.c_str());   // (longshot: also while it is unplugged)
         if (!output_want.empty()) {
             fprintf(f, "audio_output_device_id=%s\n", output_want.c_str());
@@ -1521,8 +1524,25 @@ struct FieldRow {
     const char* (*apply)();
 };
 const FieldRow field_rows[] = {{"Custom output size", &output_field, output_field_apply}, {"Online name", &online_name_field, online_name_apply}};
+// (the Yoshi colours' hex fields, one a Yoshi: module rows, told apart by their key)
+bool hex_char(char c) { return c == '#' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+const char* hex_pad_chars(const TextField&) { return "0123456789ABCDEF"; }
+TextField yoshi_fields[yoshi_colour::kVariants] = {{{}, 0, 0, 7, hex_char, hex_pad_chars}, {{}, 0, 0, 7, hex_char, hex_pad_chars},
+                                                   {{}, 0, 0, 7, hex_char, hex_pad_chars}, {{}, 0, 0, 7, hex_char, hex_pad_chars}};
+template <int V> const char* yoshi_field_apply() {
+    int rgb = -1;
+    if (yoshi_fields[V].len && !yoshi_parse(yoshi_fields[V].text, &rgb)) return "Type six hex digits, like FF60B0.";
+    yoshi_set(V, rgb);
+    save();
+    return nullptr;
+}
+const FieldRow yoshi_field_rows[yoshi_colour::kVariants] = {
+    {nullptr, &yoshi_fields[0], yoshi_field_apply<0>}, {nullptr, &yoshi_fields[1], yoshi_field_apply<1>},
+    {nullptr, &yoshi_fields[2], yoshi_field_apply<2>}, {nullptr, &yoshi_fields[3], yoshi_field_apply<3>}};
 /// A row that is a text field (a row with no value, by its name, as is_motion_row): its field and apply; nullptr any other
 const FieldRow* field_row(const Row& r) {
+    const int yoshi = !r.value && r.setting ? yoshi_hex_row(r.setting->key) : -1;
+    if (yoshi >= 0) return &yoshi_field_rows[yoshi];
     for (const FieldRow& f : field_rows)
         if (!r.value && !strcmp(r.name, f.name)) return &f;
     return nullptr;
@@ -2314,7 +2334,21 @@ void row_value_cell(ui::Ctx& c, const Row& r, ImVec2 va, ImVec2 vb, bool selecte
     } else if (r.cheat >= 0 && *cheat_button_text(r.cheat)) {
         choice_cell(c, va, vb, cheat_button_text(r.cheat), selected, false, false, r.cheat == 9);
     } else if (const FieldRow* f = field_row(r)) {
-        text_cell(c, va, vb, *f->field, selected, editing == f->field, "None");
+        const int yoshi = r.setting ? yoshi_hex_row(r.setting->key) : -1;
+        if (yoshi >= 0) {   // (the Yoshi's colour as it is now, before its hex text)
+            const int own = yoshi_colour::custom(yoshi);
+            const uint32_t rgb = own >= 0 ? (uint32_t)own : yoshi_colour::kDefault[yoshi];
+            const float side = vb.y - va.y;
+            c.d->AddRectFilled(va, ImVec2(va.x + side * 1.5f, vb.y), IM_COL32(rgb >> 16, rgb >> 8 & 255, rgb & 255, 255));
+            c.d->AddRect(va, ImVec2(va.x + side * 1.5f, vb.y), ui::kEdge, 0, 0, std::max(1.0f, s));
+            va.x += side * 1.5f;
+            if (editing != f->field) {
+                char hex[8] = "";
+                if (own >= 0) snprintf(hex, sizeof hex, "#%06X", own);
+                text_set(*f->field, hex);
+            }
+        }
+        text_cell(c, va, vb, *f->field, selected, editing == f->field, yoshi >= 0 ? "Default" : "None");
     } else if (!r.value) {
         // (#1633: a module's button with a text of its own, as Test microphone's: Start test, Stop test)
         if (r.setting && r.setting->kind == menu::Kind::Action && r.setting->text)
@@ -3995,8 +4029,9 @@ void menu_init() {
             // (a file with only the builders' Compile shaders in it, compile_shaders=, which make_game.py writes into a new
             // folder before the game ever started: still a first start, so Auto (this PC) chooses as it would with no file)
             has_options |= strcmp(line, "compile_shaders") != 0;
+            yoshi_load_line(line, eq + 1);
             for (Row& r : rows) {
-                if (!r.value || r.value == &opts.game_lang || strcmp(line, ini_key(r))) continue;
+                if (!r.value || r.value == &opts.game_lang || yoshi_transient(r.value) || strcmp(line, ini_key(r))) continue;
                 const int v = atoi(eq + 1);
                 if (r.value == &opts.output_res) *r.value = parse_output(eq + 1);
                 else if (r.value == &opts.ultrawide && aspect_window_value() >= 0 && v == HOS_WONDER_WINDOW_ASPECT)

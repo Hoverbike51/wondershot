@@ -318,6 +318,7 @@
 "Write-backs"
 
 [same fr]
+"Orange"
 # words and button names this language writes as English does (read one by one)
 " (native)"
 "Audio"
@@ -345,6 +346,7 @@
 "Volume"
 
 [same de]
+"Orange"
 # words and button names this language writes as English does (read one by one)
 "Cheats"
 "Audio"

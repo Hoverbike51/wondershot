@@ -1,5 +1,5 @@
-// The Insert menu's Cheats tab (Wonder): off by default, and none of them works while online play is active (the game
-// side checks that itself: host/wonder_damage.c).
+// The Insert menu's Cheats tab (Wonder): off by default. The ones here do not work while online play is active (the game
+// side checks that itself: host/wonder_damage.c). The Yoshi colours below them (yoshi.cpp) are cosmetic and do.
 #include "menu_module.h"
 
 namespace mkwvk {

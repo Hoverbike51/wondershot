@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 STOPS = {"microphone_gain", "ultrawide", "mouse_sensitivity", "rumble_strength", "motion_sensitivity_x",
          "motion_sensitivity_y", "volume", "camera_speed", "field_of_view",
          "hud_health_x", "hud_health_y", "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale",
-         "hud_minimap_x", "hud_minimap_y", "hud_minimap_scale"}
+         "hud_minimap_x", "hud_minimap_y", "hud_minimap_scale",
+         # (the Yoshi colours' hue, saturation and brightness: menu/yoshi.cpp writes the four Yoshis' rows once)
+         "kIds[V][2]", "kIds[V][3]", "kIds[V][4]"}
 WRAPS = {"sharpness"}
 
 
