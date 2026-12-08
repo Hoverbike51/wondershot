@@ -37,19 +37,24 @@ def latest(releases, have):
     return best
 
 
-def install(image, update):
+def install(image, update, progress=lambda percent: None):
+    """Replace the AppImage with a verified download. progress gets each new whole percentage of it; raising there cancels."""
     tag, url, size, digest = update
     print(f"Downloading Wondershot {tag} for Linux…", flush=True)
     original = image.stat()
     with tempfile.TemporaryDirectory(dir=image.parent, prefix=".wondershot-") as tmp:
         candidate = Path(tmp) / ASSET
-        sha = hashlib.sha256()
+        sha, shown = hashlib.sha256(), -1
         with urllib.request.urlopen(url, timeout=30) as response, candidate.open("xb") as out:
             while chunk := response.read(1 << 20):
                 if out.tell() + len(chunk) > size:
                     raise ValueError("Download exceeds the release size")
                 sha.update(chunk)
                 out.write(chunk)
+                percent = 100 * out.tell() // size
+                if percent != shown:
+                    progress(percent)
+                    shown = percent
             if out.tell() != size or sha.hexdigest() != digest:
                 raise ValueError("Linux download failed verification")
             out.flush()
@@ -63,39 +68,48 @@ def install(image, update):
         os.replace(candidate, image)
 
 
-def auto_update(have, on_download=None):
+def find_update(have):
+    """(this AppImage, the newer release) when the Builder can replace itself with one, else None. Downloads nothing."""
     path = os.environ.get("APPIMAGE")
-    if not path or not builder.BUILDER_TAG.fullmatch(have) or os.environ.pop("WONDERSHOT_UPDATED_TO", "") == have:
-        return
+    if not path or not builder.BUILDER_TAG.fullmatch(have) or os.environ.get("RECOMPLAUNCHER") == "1":
+        return None
     image = Path(path)
     try:
         if image.is_symlink() or not image.is_file() or image.stat().st_uid != os.getuid():
-            return
+            return None
         with image.open("rb") as f:
             if f.read(11) != b"\x7fELF\x02\x01\x01\x00AI\x02":
-                return
+                return None
         url = f"https://api.github.com/repos/{builder.REPO}/releases?per_page=30"
         with urllib.request.urlopen(url, timeout=4) as response:
             update = latest(json.load(response), have)
-        if not update:
-            return
-        if on_download:
-            on_download(update[0])
-        install(image, update)
-        if on_download:
-            return update[0]
-        restart(image, update[0])
     except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException) as exc:
-        print(f"Update unavailable ({exc}). Continuing with {have}.", file=sys.stderr)
+        print(f"Update check unavailable ({exc}). Continuing with {have}.", file=sys.stderr)
+        return None
+    return (image, update) if update else None
 
 
-def restart(image, tag):
-    env = dict(os.environ, WONDERSHOT_UPDATED_TO=tag)
+def update_now(have):
+    """--update: install the newest release and start it with the rest of the command line."""
+    found = find_update(have)
+    if not found:
+        print(f"No Builder update to install. Continuing with {have}.", flush=True)
+        return
+    image, update = found
+    try:
+        install(image, update)
+        restart(image)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        print(f"Update failed ({exc}). Continuing with {have}.", file=sys.stderr)
+
+
+def restart(image):
+    env = dict(os.environ)
     if not os.path.ismount(ROOT.parents[2]):
         env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
     for key in ("APPDIR", "APPIMAGE", "ARGV0", "OWD", "WONDERSHOT_TOOLS", "LONGSHOT_TOOLS"):
         env.pop(key, None)
-    os.execve(image, [str(image), *sys.argv[1:]], env)
+    os.execve(image, [str(image), *(arg for arg in sys.argv[1:] if arg != "--update")], env)
 
 
 def rebuild_args(folder, have):
@@ -132,7 +146,8 @@ def main():
     ap.add_argument("--out", type=Path, default=DEFAULT, help="Game folder (default ~/Games/Wondershot)")
     ap.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     ap.add_argument("--check", action="store_true", help="Check the dump without building")
-    ap.add_argument("--no-update", action="store_true", help="Skip automatic downloads and rebuilds this time")
+    ap.add_argument("--update", action="store_true", help="Install a newer Builder release first, if there is one")
+    ap.add_argument("--no-update", action="store_true", help="Skip the update check and automatic rebuild this time")
     ap.add_argument("--game-files", choices=["copy", "link"], default="link")
     ap.add_argument("--work", type=Path, help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -140,14 +155,16 @@ def main():
     if a.check and not a.game:
         ap.error("--check requires --game")
     have = builder.installed_version(str(ROOT))
+    if a.update and (a.no_update or a.check):
+        ap.error("--update cannot be combined with --no-update or --check")
     updates = (os.environ.get("RECOMPLAUNCHER") != "1" and not a.no_update and not a.check
                and builder.BUILDER_TAG.fullmatch(have))
     if not a.game and not a.play and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY") or os.getenv("QT_QPA_PLATFORM")):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import wonder_gui
         return wonder_gui.run(sys.modules[__name__], a, have, updates)
-    if updates:
-        auto_update(have)
+    if a.update:
+        update_now(have)
     resume = not a.game and (a.play or (folder / "wondershot_version.txt").is_file())
     if resume:
         rebuild = rebuild_args(folder, have) if updates else None

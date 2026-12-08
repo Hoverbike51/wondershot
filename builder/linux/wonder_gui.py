@@ -6,12 +6,14 @@ from pathlib import Path
 import shutil
 import signal
 import sys
+import threading
 
 from PySide6.QtCore import Qt, QProcess, QThread, Signal, QUrl
 from PySide6.QtGui import QColor, QFontDatabase, QIcon, QDesktopServices, QPalette
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QFrame, QVBoxLayout, QHBoxLayout,
                                QPushButton, QCheckBox, QFileDialog, QStackedWidget, QScrollArea,
-                               QProgressBar, QPlainTextEdit, QMessageBox, QSizePolicy, QButtonGroup)
+                               QProgressBar, QPlainTextEdit, QMessageBox, QSizePolicy, QButtonGroup,
+                               QDialog)
 
 STYLE = """
 QWidget { color:#f6f8fb; font-size:14px; font-family:"Segoe UI Variable Text","Segoe UI","Selawik","Noto Sans",sans-serif; }
@@ -19,7 +21,7 @@ QLabel#brand, QLabel#title, QLabel#step, QLabel#section, QLabel#drop, QPushButto
  font-family:"Bahnschrift SemiBold SemiConden","Bahnschrift SemiCondensed","Barlow Semi Condensed","Selawik",sans-serif;
  font-weight:600;
 }
-QWidget#window { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #16181d,stop:0.55 #0e1013,stop:1 #08090b);
+QWidget#window, QDialog#window { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #16181d,stop:0.55 #0e1013,stop:1 #08090b);
  border:1px solid #404349; border-radius:10px }
 QLabel, QScrollArea, QScrollArea > QWidget > QWidget {background:transparent;border:none}
 QLabel#dim { color:#bcc5d2;font-size:12px }
@@ -93,11 +95,95 @@ def short(item, text, width):
     item.setText(item.fontMetrics().elidedText(text, Qt.ElideMiddle, width))
 
 
+class Cancelled(Exception):
+    pass
+
+
 class Update(QThread):
-    downloading = Signal(str)
+    progress = Signal(int)
+
+    def __init__(self, parent, image, update):
+        super().__init__(parent)
+        self.launcher, self.image, self.update = parent.launcher, image, update
+        self.cancelled = self.installed = False
+        self.error = ""
+
+    def report(self, percent):
+        if self.cancelled:
+            raise Cancelled
+        self.progress.emit(percent)
 
     def run(self):
-        self.tag = self.parent().launcher.auto_update(self.parent().version, self.downloading.emit)
+        try:
+            self.launcher.install(self.image, self.update, self.report)
+            self.installed = True
+        except Cancelled:
+            pass
+        except Exception as exc:   # (whatever stopped it, the old AppImage is still there: say why)
+            self.error = str(exc) or type(exc).__name__
+
+
+class UpdateWindow(QDialog):
+    """The Windows Builder's update dialog (UpdateWindow.xaml). Closing it cancels the download."""
+
+    def __init__(self, parent, worker):
+        super().__init__(parent)
+        self.worker = worker
+        self.setWindowTitle("Updating Wondershot Builder")
+        self.setObjectName("window")
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+        self.setFixedWidth(440)
+        layout = box(self, margin=(28, 14, 28, 24), gap=0)
+        top = group(layout, True, gap=4)
+        brand = group(top, margin=(0, 8, 0, 0), gap=0)
+        label(brand, "WONDERSHOT", "brand")
+        label(brand, "Super Mario Bros. Wonder – Builder", "soft")
+        top.addStretch()
+        for text, fn in [("−", self.showMinimized), ("×", self.reject)]:
+            control = button(top, text, fn, "chrome")
+            control.setFixedSize(36, 32)
+            control.setAutoDefault(False)
+            top.setAlignment(control, Qt.AlignTop)
+        control.setToolTip("Cancel the update")
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet("background:#46484d")
+        layout.addSpacing(14)
+        layout.addWidget(line)
+        layout.addSpacing(16)
+        self.status = label(layout, "Preparing…", "dim", True)
+        layout.addSpacing(12)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setValue(0)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(10)
+        layout.addWidget(self.bar)
+        layout.addSpacing(8)
+        self.percent = label(layout, "0%")
+        keep = self.percent.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)   # (the window keeps its size when the first percentage arrives)
+        self.percent.setSizePolicy(keep)
+        self.percent.hide()
+        worker.progress.connect(self.report)
+        worker.finished.connect(self.accept)
+
+    def report(self, percent):
+        if not 0 <= percent <= 100:
+            return
+        self.status.setText("Downloading the Builder update…" if percent < 100 else "Checking and installing the update…")
+        self.bar.setValue(percent)
+        self.percent.setText(f"{percent}%")
+        self.percent.show()
+
+    def reject(self):
+        # The dialog stays until the download thread has stopped and removed its partial file.
+        self.worker.cancelled = True
+        self.status.setText("Cancelling…")
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.windowHandle().startSystemMove()
 
 
 def load_fonts():
@@ -111,6 +197,8 @@ def load_fonts():
 
 
 class Builder(QWidget):
+    update_found = Signal(object)
+
     def __init__(self, launcher, args, version, updates):
         super().__init__()
         load_fonts()
@@ -170,6 +258,9 @@ class Builder(QWidget):
             self.steps.append((row.parentWidget(), label(row, "", "step"), note))
         rail.addStretch()
         self.update_text = label(rail, "", "soft", True)
+        self.found = None
+        self.update_button = button(rail, "Update Builder app", self.update_builder)
+        self.update_button.hide()
         label(rail, f"Wondershot {version}  ·  Linux", "dim", True)
         label(rail, "Not affiliated with or endorsed by Nintendo. Built on your own copy of the game, on your PC. Nothing of it is shared.", "dim", True)
         self.pages = QStackedWidget()
@@ -246,16 +337,12 @@ class Builder(QWidget):
         self.build_pages()
         self.refresh()
         self.verdict("Waiting for your game")
-        self.updates = updates
-        if updates and os.environ.get("APPIMAGE"):
-            self.pages.setEnabled(False)
-            self.update_text.setText("Checking for updates…")
-            self.worker = Update(self)
-            self.worker.downloading.connect(lambda tag: self.update_text.setText(f"Downloading {tag}…"))
-            self.worker.finished.connect(self.updated)
-            self.worker.start()
-        else:
-            self.ready()
+        self.update_found.connect(self.offer_update)
+        if self.game:
+            self.check(self.game)
+        if updates:
+            # Only asks. A daemon thread, so a slow network never holds the window open.
+            threading.Thread(target=self.look_for_update, daemon=True).start()
 
     def page(self):
         page = QWidget()
@@ -319,25 +406,41 @@ class Builder(QWidget):
         row.addStretch()
         button(row, "Back", self.back, "primary")
 
-    def updated(self):
-        tag = getattr(self.worker, "tag", None)
-        self.update_text.clear()
-        if tag:
+    def look_for_update(self):
+        found = self.launcher.find_update(self.version)
+        if found:
             try:
-                self.launcher.restart(Path(os.environ["APPIMAGE"]), tag)
-            except OSError:
-                self.update_text.setText("Update installed. Reopen the AppImage.")
-        self.pages.setEnabled(True)
-        self.ready()
+                self.update_found.emit(found)
+            except RuntimeError:   # (the window is already gone)
+                pass
 
-    def ready(self):
-        rebuild = self.launcher.rebuild_args(self.folder, self.version) if self.updates else None
-        if rebuild:
-            self.game = str(rebuild[0])
-            self.modes.button(int(rebuild[1] == "copy")).setChecked(True)
-            self.start()
-        elif self.game:
-            self.check(self.game)
+    def offer_update(self, found):
+        self.found = found
+        self.update_button.setToolTip(f"Update Wondershot Builder to {found[1][0]} and reopen it.")
+        self.update_button.show()
+
+    def update_builder(self):
+        if self.busy or not self.found:
+            return
+        image, update = self.found
+        self.save()
+        worker = Update(self, image, update)
+        dialog = UpdateWindow(self, worker)
+        self.pages.setEnabled(False)
+        self.update_button.setEnabled(False)
+        worker.start()
+        dialog.exec()
+        worker.wait()
+        if worker.installed:
+            try:
+                self.launcher.restart(image)
+            except OSError:
+                self.update_button.hide()
+                self.update_text.setText("Update installed. Reopen the AppImage.")
+        elif worker.error:
+            QMessageBox.warning(self, "Wondershot Builder", f"The Builder update could not be completed.\n\n{worker.error}")
+        self.pages.setEnabled(True)
+        self.update_button.setEnabled(True)
 
     def step(self, active):
         for i, (row, mark, _) in enumerate(self.steps):
@@ -620,9 +723,9 @@ class Builder(QWidget):
             self.windowHandle().startSystemMove()
 
     def closeEvent(self, event):
-        if self.busy or (hasattr(self, "worker") and self.worker.isRunning()):
+        if self.busy:
             event.ignore()
-            if self.busy and QMessageBox.question(self, "Building Wondershot", "Cancel the current build?") == QMessageBox.Yes:
+            if QMessageBox.question(self, "Building Wondershot", "Cancel the current build?") == QMessageBox.Yes:
                 self.cancel()
             return
         if self.process:

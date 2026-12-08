@@ -40,13 +40,13 @@ At the end of a build, Wondershot opens briefly to capture two shaders locally. 
 
 The Linux preview still needs gameplay, internet multiplayer and HDR display testing on physical hardware.
 
-## Automatic updates
+## Updates
 
-Extract the Linux ZIP first or use the standalone AppImage. Keep the AppImage in a writable folder you own and launch it to build or play. It checks GitHub for newer releases, including alphas, downloads the standalone Linux AppImage, verifies the size and SHA-256 against GitHub's release metadata, and replaces itself. Launching the compiled game directly skips this check.
+Extract the Linux ZIP first or use the standalone AppImage. Keep the AppImage in a writable folder you own. The desktop interface checks GitHub for newer releases, including alphas, and shows **Update Builder app** when there is one. Nothing is downloaded until you click it. The Builder then downloads the standalone Linux AppImage, verifies the size and SHA-256 against GitHub's release metadata, replaces itself and reopens. From the command line, add `--update`.
 
-When your game build is older, the updated Builder uses the original dump path and link or copy setting to rebuild before playing. Keep the original dump available. If you moved it, run with `--game` and the original `--out` to set the new path. Updates leave saves in place.
+After a Builder update, the big button reads **Update Wondershot** while your game build is older. On the command line, `--play` rebuilds an older game build from the original dump path and link or copy setting before playing. Keep the original dump available. If you moved it, run with `--game` and the original `--out` to set the new path. Updates leave saves in place.
 
-If GitHub is unavailable, the installed Builder still works. Use `--no-update` to skip both the network check and automatic rebuild for one launch. Input validation with `--check` always works offline.
+If GitHub is unavailable, the installed Builder still works. Use `--no-update` to skip the update check and the automatic rebuild for one launch. Input validation with `--check` always works offline.
 
 ## Packaging from source
 

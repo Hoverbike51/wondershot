@@ -116,3 +116,67 @@ with tempfile.TemporaryDirectory() as tmp:
     assert other.game == str(game) and other.modes.checkedId() == 1 and not other.portable.isChecked()
     other.close()
     print("GUI_FLOW_PASS", flush=True)
+
+    # The Builder only offers its update. An older game build is not rebuilt without a click either.
+    old, new = "v0.1.1-alpha.52", "v0.1.1-alpha.53"
+    (args.out / "wondershot_version.txt").write_text(f"version={old}\ngame={game}\nfiles=copy\n", encoding="utf-8")
+    found = (temp / "Builder.AppImage", (new, "url", 1, "digest"))
+    with patch.object(launcher, "find_update", return_value=found), patch.object(launcher, "install") as install, \
+         patch.object(launcher, "restart") as restart:
+        window = gui.Builder(launcher, args, new, True)
+        window.show()
+        wait(lambda: window.update_button.isVisible() and window.process is None)
+        assert window.pages.currentIndex() == 0 and not window.busy and window.build.text() == "UPDATE WONDERSHOT"
+        install.assert_not_called()
+
+        # The dialog: empty until the first percentage, then one number for the bar and the label.
+        dialog = gui.UpdateWindow(window, gui.Update(window, *found))
+        dialog.show()
+        for bad in (None, -5, 101):
+            if bad is not None:
+                dialog.report(bad)
+            assert dialog.status.text() == "Preparing…" and dialog.bar.value() == 0 and not dialog.percent.isVisible()
+        for percent in (0, 21, 50, 99, 100):
+            dialog.report(percent)
+            assert dialog.bar.value() == percent and dialog.percent.text() == f"{percent}%"
+        dialog.hide()
+
+        def downloading(image, update, progress):
+            progress(21)
+
+        install.side_effect = downloading
+        window.update_button.click()
+        restart.assert_called_once_with(found[0])
+
+        def broken(image, update, progress):
+            raise ValueError("Linux download failed verification")
+
+        restart.reset_mock()
+        install.side_effect = broken
+        with patch.object(gui.QMessageBox, "warning") as warning:
+            window.update_button.click()
+            assert "failed verification" in warning.call_args.args[2]
+        restart.assert_not_called()
+        assert window.pages.isEnabled() and window.update_button.isEnabled()
+
+        # Closing the dialog flags the download thread and keeps the dialog up until that thread has stopped.
+        worker = gui.Update(window, *found)
+        dialog = gui.UpdateWindow(window, worker)
+        dialog.show()
+        dialog.close()
+        assert worker.cancelled and dialog.isVisible()
+        dialog.hide()
+
+        def cancelled(image, update, progress):
+            progress.__self__.cancelled = True
+            progress(40)
+            raise AssertionError("not cancelled")
+
+        install.side_effect = cancelled
+        with patch.object(gui.QMessageBox, "warning") as warning:
+            window.update_button.click()
+            warning.assert_not_called()
+        restart.assert_not_called()
+        assert window.pages.isEnabled()
+        window.close()
+    print("BUILDER_UPDATE_PASS", flush=True)

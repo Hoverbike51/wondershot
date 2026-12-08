@@ -59,25 +59,54 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(list(self.folder.iterdir()), [self.image])
 
     def test_replace_and_restart_once(self):
-        env = {"APPIMAGE": str(self.image), "APPDIR": "old", "WONDERSHOT_UPDATED_TO": ""}
+        env = {"APPIMAGE": str(self.image), "APPDIR": "old"}
         with patch.dict(os.environ, env), patch.object(os, "getuid", return_value=self.image.stat().st_uid, create=True), \
              patch.object(app.urllib.request, "urlopen", side_effect=[io.BytesIO(json.dumps([release()]).encode()),
                                                                     io.BytesIO(DATA)]) as fetch, \
-             patch.object(os, "execve") as restart, patch.object(sys, "argv", ["app", "--play"]):
-            app.auto_update(OLD)
+             patch.object(os, "execve") as restart, patch.object(sys, "argv", ["app", "--update", "--play"]):
+            app.update_now(OLD)
             self.assertEqual(self.image.read_bytes(), DATA)
             path, args, new_env = restart.call_args.args
             self.assertEqual((path, args), (self.image, [str(self.image), "--play"]))
             self.assertNotIn("APPDIR", new_env)
-            with patch.dict(os.environ, {"WONDERSHOT_UPDATED_TO": new_env["WONDERSHOT_UPDATED_TO"]}):
-                app.auto_update(NEW)
             self.assertEqual(fetch.call_count, 2)
+
+    def test_only_an_explicit_update_downloads(self):
+        listing = io.BytesIO(json.dumps([release()]).encode())
+        with patch.dict(os.environ, {"APPIMAGE": str(self.image), "DISPLAY": "", "WAYLAND_DISPLAY": "", "QT_QPA_PLATFORM": ""}), \
+             patch.object(os, "getuid", return_value=self.image.stat().st_uid, create=True), \
+             patch.object(app.urllib.request, "urlopen", return_value=listing) as fetch:
+            self.assertEqual(app.find_update(OLD), (self.image, app.latest([release()], OLD)))
+            self.assertEqual(self.image.read_bytes(), HEADER + b"old")
+            fetch.reset_mock()
+            with patch.object(app.builder, "installed_version", return_value=OLD), \
+                 patch.object(app, "play", side_effect=SystemExit(0)), \
+                 patch.object(sys, "argv", ["app", "--play", "--out", str(self.folder)]), self.assertRaises(SystemExit):
+                app.main()
+            fetch.assert_not_called()
+
+    def test_progress_and_cancel(self):
+        data = HEADER + bytes(3 << 20)
+        update = app.latest([release(data=data)], OLD)
+        seen = []
+        with patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(data)):
+            app.install(self.image, update, seen.append)
+        self.assertEqual((seen, seen[-1]), (sorted(set(seen)), 100))
+        self.image.write_bytes(HEADER + b"old")
+
+        def cancel(percent):
+            raise KeyboardInterrupt
+
+        with patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(data)), self.assertRaises(KeyboardInterrupt):
+            app.install(self.image, update, cancel)
+        self.assertEqual(self.image.read_bytes(), HEADER + b"old")
+        self.assertEqual(list(self.folder.iterdir()), [self.image])
 
     def test_offline_and_opt_out(self):
         with patch.dict(os.environ, {"APPIMAGE": str(self.image)}), \
              patch.object(os, "getuid", return_value=self.image.stat().st_uid, create=True), \
              patch.object(app.urllib.request, "urlopen", side_effect=OSError("offline")) as fetch:
-            app.auto_update(OLD)
+            self.assertIsNone(app.find_update(OLD))
             self.assertEqual(self.image.read_bytes(), HEADER + b"old")
             with patch.object(app.builder, "installed_version", return_value=NEW), \
                  patch.object(sys, "argv", ["app", "--no-update", "--play"]), \
@@ -93,7 +122,7 @@ class UpdateTests(unittest.TestCase):
         stamp = output / "wondershot_version.txt"
         stamp.write_text(f"version={OLD}\ngame={dump}\nfiles=copy\n", encoding="utf-8")
         self.assertIsNone(app.rebuild_args(output, OLD))
-        with patch.object(app.builder, "installed_version", return_value=NEW), patch.object(app, "auto_update"), \
+        with patch.object(app.builder, "installed_version", return_value=NEW), patch.object(app, "update_now") as update, \
              patch.object(sys, "argv", ["app", "--play", "--out", str(output)]), \
              patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}), \
              patch.object(app.subprocess, "call", return_value=0) as build, patch.object(app, "play") as play:
@@ -102,6 +131,7 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--game")+1], str(dump.resolve()))
             self.assertEqual(cmd[cmd.index("--game-files")+1], "copy")
             play.assert_called_once_with(output.resolve())
+            update.assert_not_called()
         dump.rmdir()
         self.assertIsNone(app.rebuild_args(output, NEW))
 
