@@ -5510,9 +5510,10 @@ static float wonder_ui_scale(const NvnState& s, const Targets& at, const Program
         if (!wonder_sampled_size(1, 2, 2)) return 1.0f;
         break;
     case 0xf9c8216a13b81ef9ULL: // (private live-size spike) the settings list's row frames, a 16 x 16 nine-patch: the selected row's
-        if (!wonder_sampled_size(0, 16, 16)) return 1.0f;   // hatch stripe sat above the header in tall windows, past the row in wide
+        if (!wonder_window_live() || !wonder_sampled_size(0, 16, 16)) return 1.0f;   // hatch stripe sat above the header in tall windows, past the row in wide
         break;
     case 0xc41c69523fcf97e6ULL: // (private live-size spike) the character select's iris, the character's outline
+        if (!wonder_window_live()) return 1.0f;
         break;
     case 0x9e9aa65dde5f8e57ULL: // patterned menu card faces
         if (!wonder_sampled_size(1, 16, 16)) return 1.0f;
@@ -5860,8 +5861,10 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     float df[kDynF];
     uint32_t du[kDynU];
     uint8_t db[160];
+    // The layout changes below are Window mode's: the fixed aspect choices draw as they did without it.
+    const bool live = wonder_window_live();
     Targets live_at = at;   // (private live-size spike: the window image is larger than the rendered rectangle)
-    if (host && host->version >= 44 && host->wonder_wide_size) {
+    if (live && host->version >= 44 && host->wonder_wide_size) {
         const uint64_t live = host->wonder_wide_size();
         const uint32_t lw = (uint32_t)live, lh = (uint32_t)(live >> 32);
         if (lw && lh && at.width >= lw && at.height >= lh && (uint32_t)s.viewport[0][2] == lw && (uint32_t)s.viewport[0][3] == lh)
@@ -5876,10 +5879,10 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
             ui_shift = pause.shift;
     }
     float ui_x = std::min(ui_scale, 1.0f), ui_y = std::min(1.0f / ui_scale, 1.0f);
-    const bool pause_backdrop = !mesh && ui_scale == 1.0f && p.key == 0xfc83575fd66091b9ULL &&
+    const bool pause_backdrop = live && !mesh && ui_scale == 1.0f && p.key == 0xfc83575fd66091b9ULL &&
         wonder_native_ui_target(live_at) && wonder_sampled_size(0, 2, 2) && wonder_sampled_size(1, 640, 640);
     WonderPauseLayout* pause_layout = nullptr;
-    if ((ui_scale > 1.0f || pause_backdrop) && live_at.width * 9 < live_at.height * 16 && at.n && at.color[0]) {
+    if (live && (ui_scale > 1.0f || pause_backdrop) && live_at.width * 9 < live_at.height * 16 && at.n && at.color[0]) {
         WonderPauseLayout& state = wonder_pause_layout();
         const auto frame = texture_frame_no();
         const auto target = at.color[0]->id;
@@ -5916,7 +5919,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
                 logf("wonder-ui: frame=%llu %s", (unsigned long long)texture_frame_no(), line);
         }
     }
-    if (top_left_hud) {
+    if (top_left_hud && live) {
         // The gameplay HUD's own scale (private live-size spike): wonder_hud_scale. Its 1920 x 1080 layout box at that
         // scale, docked at the window's top-left corner.
         const float k = wonder_hud_scale(live_at.width, live_at.height);
@@ -5926,14 +5929,14 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     }
     float ui_left = top_left_hud ? 0.0f : live_at.width * (1.0f - ui_x) * 0.5f + ui_shift;
     float ui_top = top_left_hud ? 0.0f : live_at.height * (1.0f - ui_y) * 0.5f;
-    const bool map_hud = ui_scale != 1.0f && !top_left_hud && wonder_map_hud(ps, s, p);
+    const bool map_hud = live && ui_scale != 1.0f && !top_left_hud && wonder_map_hud(ps, s, p);
     if (map_hud) {
         const auto plan = wonder_plan::plan((float)live_at.width, (float)live_at.height);
         ui_left = plan.map_hud_x;
         ui_top = plan.map_hud_y;
         ui_key += 5000.0f;
     }
-    if (ui_scale != 1.0f && !top_left_hud && !map_hud) {
+    if (live && ui_scale != 1.0f && !top_left_hud && !map_hud) {
         // (private live-size spike) During play the layout belongs to the game's own 16:9 view, which the camera's projection
         // puts where the course bounds let it, not always in the middle (a tall window shows it at the bottom: the floor stays
         // where it was). Speech bubbles and the iris follow the world they point at only if the layout goes there too. In a
@@ -5995,7 +5998,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
         ui_key = 4000.0f + 10.0f * details + ui_x + 0.001f * ui_y;
     }
     bool card_clip = false;
-    if (!mesh && !pause_layout && !top_left_hud && wonder_native_ui_target(live_at) && at.n && at.color[0]) {
+    if (live && !mesh && !pause_layout && !top_left_hud && wonder_native_ui_target(live_at) && at.n && at.color[0]) {
         auto& card = wonder_map_card();
         const auto frame = texture_frame_no();
         const auto target = at.color[0]->id;
@@ -6035,7 +6038,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     // tall window's canvas sits low in the window, and the open circle's corners above it were cut (build 4's probe: a band of
     // world over the circle).
     const bool iris_circle = p.key == 0x17eae0d5631a64d9ULL && wonder_sampled_size(0, 256, 256);
-    if (ui_scale != 1.0f && !top_left_hud && p.key == 0x17eae0d5631a64d9ULL && (wonder_sampled_size(0, 8, 8) || iris_circle)) {
+    if (live && ui_scale != 1.0f && !top_left_hud && p.key == 0x17eae0d5631a64d9ULL && (wonder_sampled_size(0, 8, 8) || iris_circle)) {
         float m[8]{}, q[4]{};
         const auto& u = s.ubo[0][0];
         widen = u.addr && u.size >= 0x220 && ub_read(u.addr + 0x40, m, sizeof m) && ub_read(u.addr + 0x210, q, sizeof q) &&

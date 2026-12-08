@@ -27,6 +27,13 @@ static uint8_t *A64_MEM = memory;
 static uint64_t hos_wonder_wide_size, hos_wide_out;
 static float hos_wide_ratio, hos_aspect_ratio;
 static int handheld, follow, sw, sh;
+/* Window mode (Linux): the drawable at the start, 0 when it is not chosen */
+static uint64_t window_pixels;
+static int hos_wonder_window_aspect;
+static float wonder_tall_scale = 1.0f, wonder_view_ratio = 16.0f / 9.0f;
+static size_t wonder_image_size;
+uint64_t hos_wonder_window_pixels(void) { return window_pixels; }
+void hos_wonder_view_boot(uint32_t w, uint32_t h) { (void)w; (void)h; }
 int hos_output_handheld(void) { return handheld; }
 int hos_ini_option(const char *key, int fallback) { (void)key; (void)fallback; return follow; }
 void hos_monitor_prepare(void) {}
@@ -66,9 +73,23 @@ static void check_view(void) {
     assert(hos_wonder_widen_view(image, sizeof image, 16.0f / 9) == 0);
     assert(hos_wonder_widen_view(image, sizeof image, 4.0f / 3) == 0);
     assert(hos_wonder_widen_view(image, 0x2c72000, 12.0f / 5) == 0);
+    /* a live resize: 16:9 -> 21:9 -> 32:9 -> portrait leaves the shipped values again */
+    float was = 16.0f / 9;
+    const float steps[] = {43.0f / 18, 32.0f / 9, 9.0f / 16};
+    for (int s = 0; s < 3; s++) {
+        assert(hos_wonder_rewiden_view(image, sizeof image, was, steps[s]) == 5);
+        for (int i = 0; i < 5; i++) {
+            float got;
+            memcpy(&got, image + at[i], 4);
+            assert(fabsf(got - stock[i] * hos_wonder_view_factor(steps[s])) < 0.0001f);
+        }
+        was = steps[s];
+    }
+    for (int i = 0; i < 5; i++) assert(!memcmp(image + at[i], &stock[i], 4));
 }
 int main(void) {
     check_view();
+    assert(!hos_wonder_window_aspect && wonder_tall_scale == 1.0f && wonder_view_ratio > 0);
     check(1920, 1080, 0, 5120, 2160, 1920, 1080);
     check(2560, 1440, 0, 5120, 2160, 2560, 1440);
     check(3840, 2160, 0, 5120, 2160, 3840, 2160);
@@ -79,6 +100,12 @@ int main(void) {
     check(5120, 2880, 0, 5120, 2880, 3840, 2160);
     check(2560, 1440, 1, 0, 0, 2560, 1440);
     check(0, 0, 1, 3440, 1440, 0, 0);
+#ifdef __linux__
+    window_pixels = (uint64_t)1080 << 32 | 2560;   /* the drawable decides, not the size or the screen */
+    check(1920, 1080, 0, 1920, 1080, 2560, 1080);
+    assert(hos_wonder_window_aspect == 1 && wonder_view_ratio == 2560.0f / 1080);
+    window_pixels = 0, hos_wonder_window_aspect = 0;
+#endif
     handheld = 1;
     check(2560, 1440, 1, 3440, 1440, 0, 0);
     return 0;

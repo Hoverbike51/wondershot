@@ -109,7 +109,14 @@ static inline void hos_wonder_wide_fit(unsigned *w, unsigned *h) {
    inside it): widened by the same factor as the picture, or everything in the sides is treated as off screen
    and appears late (Wondershot #44). Offsets in the main module's image; each is changed only when it still
    holds the build's own value. A screen no wider than 16:9 keeps them. Returns how many were widened. */
-static inline int hos_wonder_widen_view(uint8_t *image, size_t size, float ratio) {
+static inline float hos_wonder_view_factor(float ratio) {
+    const float factor = ratio / (16.0f / 9.0f);
+    return factor > 1.01f ? factor : 1.0f;
+}
+
+/* From the view widths of `was` (16:9: the shipped ones) to those of `ratio`: Window mode changes shape while
+   the game runs. Returns how many changed. */
+static inline int hos_wonder_rewiden_view(uint8_t *image, size_t size, float was, float ratio) {
     static const struct { size_t offset; uint32_t original; } sites[] = {
         {0x2c72098, 0x41dc71c9},   /* 27.5556, the view's width */
         {0x2c720f4, 0xc15c71c9},   /* -13.7778, its left edge from the middle */
@@ -117,21 +124,26 @@ static inline int hos_wonder_widen_view(uint8_t *image, size_t size, float ratio
         {0x3aa0568, 0x41dc71c9},   /* the default view size, {27.5556, 15.5} twice */
         {0x3aa0570, 0x41dc71c9},
     };
-    const float factor = ratio / (16.0f / 9.0f);
+    const float from = hos_wonder_view_factor(was), factor = hos_wonder_view_factor(ratio);
     int widened = 0;
-    if (!(factor > 1.01f)) return 0;
+    if (factor == from) return 0;
     for (size_t i = 0; i < sizeof sites / sizeof *sites; i++) {
         uint32_t found;
         float value;
         if (size < sites[i].offset + sizeof found) continue;
         memcpy(&found, image + sites[i].offset, sizeof found);
-        if (found != sites[i].original) continue;
-        memcpy(&value, &found, sizeof value);
+        memcpy(&value, &sites[i].original, sizeof value);
+        const float held = value * from;
+        if (memcmp(&found, &held, sizeof found)) continue;
         value *= factor;
         memcpy(image + sites[i].offset, &value, sizeof value);
         widened++;
     }
     return widened;
+}
+
+static inline int hos_wonder_widen_view(uint8_t *image, size_t size, float ratio) {
+    return hos_wonder_rewiden_view(image, size, 16.0f / 9.0f, ratio);
 }
 
 /* Wonder must resolve a docked PC framebuffer even for a 16:9 selection. A

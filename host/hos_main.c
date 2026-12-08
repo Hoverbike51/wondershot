@@ -1941,6 +1941,8 @@ int hos_wonder_window_aspect;   /* set before the renderer starts */
 volatile uint64_t hos_wide_out, hos_wide_scene;
 volatile float hos_wide_ratio, hos_wide_squeeze, hos_wide_margin;
 uint64_t hos_wonder_wide_size;
+static float wonder_view_ratio = 16.0f / 9.0f;   /* the shape the view widths are widened for */
+static size_t wonder_image_size;
 static float wonder_tall_scale = 1.0f;
 
 static float wonder_span_169;
@@ -1974,7 +1976,9 @@ uint32_t hos_wonder_canvas_bits;
 
 static void wonder_wide_ui_init(const char *image_path) {
     const uint32_t width = (uint32_t)hos_wonder_wide_size, height = (uint32_t)(hos_wonder_wide_size >> 32);
-    if (!height) return;
+    /* Window mode changes shape while the game runs: layouts made for the starting one would stay. The renderer
+       fits the game's own 16:9 layouts to each shape instead. */
+    if (!height || hos_wonder_window_aspect) return;
     const double ratio = (double)width / height;
     const char *variant = hos_output_is_21_9(width, height) ? "21x9"
                           : fabs(ratio / (32.0 / 9.0) - 1.0) < 0.02 ? "32x9" : NULL;
@@ -2047,26 +2051,9 @@ static void wonder_wide_init(size_t image_size, unsigned width, unsigned height)
     hos_wide_ratio = ratio;
     hos_aspect_ratio = ratio;
     const int views = hos_wonder_widen_view(A64_MEM + IMAGE_BASE, image_size, ratio);
+    wonder_view_ratio = ratio, wonder_image_size = image_size;
     hos_log("boot: Wonder native camera ratio %.4f, %d view widths widened", (double)ratio, views);
     (void)views;
-}
-/* The default map perspective is passed through 0x803fe150 into the render-view
-   writer. Invalidate its own matrix before 0x800d0620 reads it, so the game
-   regenerates the projection and the render-view's dependent matrices. */
-static uint64_t wonder_map_perspective;
-void hos_wonder_map_perspective_created(Ctx *c) {
-    if (hos_wonder_window_aspect && recomp_load64(c, c->x[29] + 8) == 0x80857364)
-        __atomic_store_n(&wonder_map_perspective, c->x[19], __ATOMIC_RELEASE);
-}
-void hos_wonder_map_live_aspect(Ctx *c) {
-    const uint64_t projection = c->x[20];
-    if (!hos_wonder_window_aspect || !projection || recomp_load64(c, c->x[29] + 8) != 0x803fe150 ||
-        projection != __atomic_load_n(&wonder_map_perspective, __ATOMIC_ACQUIRE) ||
-        recomp_load64(c, projection) != 0x83970c90) return;
-    const uint32_t aspect = recomp_load32(c, 0x82c71b14); /* same size-derived aspect as hos_wonder_live_size */
-    if (recomp_load32(c, projection + 0xb0) == aspect) return;
-    recomp_store32(c, projection + 0xb0, aspect);
-    recomp_store8(c, projection + 8, 1); /* dirty flag tested by 0x800d0630 */
 }
 int hos_camera_trace_enabled(void) {
     FILE *marker = fopen("camera-clearance.trace", "rb");
@@ -2696,6 +2683,25 @@ int main(int argc, char **argv) {
 }
 #endif
 
+/* The default map perspective is passed through 0x803fe150 into the render-view
+   writer. Invalidate its own matrix before 0x800d0620 reads it, so the game
+   regenerates the projection and the render-view's dependent matrices. */
+static uint64_t wonder_map_perspective;
+void hos_wonder_map_perspective_created(Ctx *c) {
+    if (hos_wonder_window_aspect && recomp_load64(c, c->x[29] + 8) == 0x80857364)
+        __atomic_store_n(&wonder_map_perspective, c->x[19], __ATOMIC_RELEASE);
+}
+void hos_wonder_map_live_aspect(Ctx *c) {
+    const uint64_t projection = c->x[20];
+    if (!hos_wonder_window_aspect || !projection || recomp_load64(c, c->x[29] + 8) != 0x803fe150 ||
+        projection != __atomic_load_n(&wonder_map_perspective, __ATOMIC_ACQUIRE) ||
+        recomp_load64(c, projection) != 0x83970c90) return;
+    const uint32_t aspect = recomp_load32(c, 0x82c71b14); /* same size-derived aspect as hos_wonder_live_size */
+    if (recomp_load32(c, projection + 0xb0) == aspect) return;
+    recomp_store32(c, projection + 0xb0, aspect);
+    recomp_store8(c, projection + 8, 1); /* dirty flag tested by 0x800d0630 */
+}
+
 /* Drive the game's own render-size routine 0x801ac330 in Window mode. */
 #if !defined(__linux__)
 uint64_t hos_wonder_live_pixels(void) { return 0; }
@@ -2736,7 +2742,7 @@ static void wonder_bounds_meet(float *lo, float *hi, float l, float h) {
 }
 void hos_wonder_cam_bounds(Ctx *c) {   /* after 0x8043e238: the position the camera stores is ready at x29-0x58 */
     const uint64_t ctl = c->x[19], area = c->x[20], camera = c->x[21];
-    if (!camera) return;
+    if (!hos_wonder_window_aspect || !camera) return;
     float lo[2] = {-3e38f, -3e38f}, hi[2] = {3e38f, 3e38f};
     const float al = wonder_load_f(c, ctl + 0x38), ab = wonder_load_f(c, ctl + 0x3c);
     const float ar = wonder_load_f(c, ctl + 0x40), at = wonder_load_f(c, ctl + 0x44);
@@ -2936,6 +2942,9 @@ void hos_wonder_live_size(Ctx *c) {   /* after 0x801ac67c: the requested size is
     recomp_store32(c, c->x[31] + 0x14, h);
     const float ratio = (float)w / h;
     memcpy(A64_MEM + IMAGE_BASE + 0x2c71b14, &ratio, sizeof ratio);
+    /* the game logic's view widths follow, or what enters at the sides appears late (Wondershot #44) */
+    hos_wonder_rewiden_view(A64_MEM + IMAGE_BASE, wonder_image_size, wonder_view_ratio, ratio);
+    wonder_view_ratio = ratio;
     wonder_tall_scale = hos_wonder_vertical_span(w, h);
     wonder_view_factors(w, h);
     const uint64_t render = (uint64_t)h << 32 | w;

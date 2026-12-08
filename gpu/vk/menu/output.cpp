@@ -385,7 +385,7 @@ MENU_MODULE(output) {
     menu::tab("graphics")
         .row({.key = "ultrawide",
               .label = "Aspect ratio",
-              .help = "Choose a fixed shape or Window (Linux). Window follows the starting drawable. Applies after a restart.",
+              .help = "Choose 4:3, 16:9, 21:9 or 32:9. The Output resolution lists sizes for the selected shape. Applies after a restart.",
               .value = &opts.ultrawide,
               .lo = 0, .hi = 1,
               .restart = true,
