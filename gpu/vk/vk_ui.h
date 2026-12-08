@@ -72,6 +72,12 @@ float fit_px(float px, float min_px, float step, float room, Width width) {
     while (f >= min_px && width(f) > room) f -= step;
     return f >= min_px ? f : 0;
 }
+/// The size a one-line text is drawn at to stay within room (a translation can be longer than the English): px, else smaller,
+/// down to 0.7 of it (past that the caller cuts it, or it is left at that size)
+inline float fit_text_px(ImFont* font, float px, float room, const char* t) {
+    const float f = fit_px(px, px * 0.7f, 0.5f, room, [&](float p) { return size_of(font, p, t).x; });
+    return f > 0 ? f : px * 0.7f;
+}
 inline float text(Ctx& c, ImFont* font, float px, ImVec2 p, ImU32 col, const char* t, float wrap = 0) {
     t = i18n::tr(t);
     c.d->AddText(font, px, p, col, t, nullptr, wrap);
@@ -319,7 +325,8 @@ inline void button(Ctx& c, ImVec2 a0, ImVec2 b0, const char* label, bool sel) {
     else c.d->AddRectFilled(a0, b0, kCellName, r);
     c.d->AddRect(a0, b0, sel ? rgba(255, 255, 255, 120) : kEdge, r, 0, std::max(1.0f, s));
     ImFont* f = sel ? c.f.strong : c.f.body;
-    text_mid_centre(c, f, 20 * s, (a0.x + b0.x) * 0.5f, (a0.y + b0.y) * 0.5f, sel ? kGoldInk : kInk, label);
+    const float px = fit_text_px(f, 20 * s, b0.x - a0.x - 16 * s, label);
+    text_mid_centre(c, f, px, (a0.x + b0.x) * 0.5f, (a0.y + b0.y) * 0.5f, sel ? kGoldInk : kInk, label);
     if (sel) glow(c, a0, b0);
 }
 

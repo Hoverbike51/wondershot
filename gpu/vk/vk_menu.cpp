@@ -1673,9 +1673,9 @@ bool listen_armed = false;   // (once what started it was let go)
 int64_t listen_end = 0;
 std::string keys_text(int button) {
     const int a = host->binding(HOS_BIND_KEY, button, 0), b = host->binding(HOS_BIND_KEY, button, 1);
-    std::string t = a ? key_name(a) : "";
-    if (b) t += std::string(a ? ", " : "") + key_name(b);
-    return t.empty() ? "None" : t;
+    std::string t = a ? i18n::tr(key_name(a)) : "";
+    if (b) t += std::string(a ? ", " : "") + i18n::tr(key_name(b));
+    return t.empty() ? i18n::tr("None") : t;
 }
 
 // ---- what is drawn: Dear ImGui over the window's image (vk_imgui.h) in the game's own style (vk_ui.h). Built anew at each
@@ -1796,7 +1796,9 @@ std::vector<size_t> char_starts(const std::string& t) {
     at.push_back(t.size());
     return at;
 }
-std::string fit(ui::Ctx& c, ImFont* f, float px, float room, const std::string& label, bool sel) {
+std::string fit(ui::Ctx& c, ImFont* f, float px, float room, const std::string& english, bool sel) {
+    const std::string label = i18n::tr_text(english);   // (the translation is what is measured and cut)
+    const i18n::Verbatim cut_as_is;
     auto width = [&](const std::string& t) { return ui::size_of(f, px, t.c_str()).x; };
     if (width(label) <= room) return label;
     const std::vector<size_t> at = char_starts(label);
@@ -1856,7 +1858,7 @@ float title_banner(ui::Ctx& c, const char* title, const char* right) {
     if (right) ui::text_mid_right(c, c.f.body, 17 * s, c.w - c.safe, hh * 0.5f + s, ui::kBannerInk, right);
     return hh;
 }
-/// Keep translated microphone explanations readable in the available help area. Other help keeps its normal size.
+/// Keep a long translated explanation readable in the available help area.
 float mic_help_font_size(ui::Ctx& c, const char* help, float width, float height) {
     for (float px = 18; px > 14; px -= 0.5f)
         if (!help || ui::para(c, c.f.body, px * c.s, ImVec2(), 0, help, width, false) <= height) return px * c.s;
@@ -1875,7 +1877,7 @@ void help_box(ui::Ctx& c, float x0, float x1, float y0, const char* title, const
     const float hh = hint ? ui::para(c, c.f.body, 16 * s, ImVec2(), 0, hint, w - 18 * s, false) : 0;
     const float note = after_restart ? 30 * s : 0;
     const float fixed = 22 * s + (title ? 32 * s : 0) + note + (gold_line ? 52 * s : 0) + 22 * s;
-    const float help_px = microphone ? mic_help_font_size(c, help, w, y_max - y_min - fixed - meter_h - (hint ? 14 * s + hh : 0)) : 18 * s;
+    const float help_px = mic_help_font_size(c, help, w, y_max - y_min - fixed - meter_h - (hint ? 14 * s + hh : 0));
     const float th = help ? ui::para(c, c.f.body, help_px, ImVec2(), 0, help, w, false) : 0;
     const float text_h = th + (hint ? 14 * s + hh : 0) + meter_h;
     float body = std::max(min_h, text_h);
@@ -1885,10 +1887,11 @@ void help_box(ui::Ctx& c, float x0, float x1, float y0, const char* title, const
     ui::box(c, ImVec2(x0, y0), ImVec2(x1, y1));
     c.d->PushClipRect(ImVec2(x0, y0), ImVec2(x1, y1), true);
     float y = y0 + 22 * s;
-    if (title) ui::text(c, c.f.heading, 21 * s, ImVec2(x0 + 24 * s, y), ui::kInk, title), y += 32 * s;
+    if (title) ui::text(c, c.f.heading, ui::fit_text_px(c.f.heading, 21 * s, w, title), ImVec2(x0 + 24 * s, y), ui::kInk, title), y += 32 * s;
     if (after_restart) {   // (this row's change applies at the next start: said here, not in the row, where it would cut the name)
         ui::diamond(c, ImVec2(x0 + 29 * s, y + 10 * s), 4 * s, ui::kGoldHi);
-        ui::text_mid(c, c.f.strong, 16 * s, x0 + 42 * s, y + 10 * s, ui::kGoldHi, "Takes effect after a restart");
+        const float px = ui::fit_text_px(c.f.strong, 16 * s, w - 18 * s, "Takes effect after a restart");
+        ui::text_mid(c, c.f.strong, px, x0 + 42 * s, y + 10 * s, ui::kGoldHi, "Takes effect after a restart");
         y += note;
     }
     if (microphone && mic_testing) {
@@ -1942,8 +1945,9 @@ void name_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* name, bool sel, bool 
         room -= 14 * s;
     }
     ImFont* f = sel ? c.f.strong : c.f.body;
-    const std::string shown = fit(c, f, px * s, room, name, false);
-    ui::text_mid(c, f, px * s, a.x + 20 * s, mid, sel ? ui::kInkBright : ui::kInk, shown.c_str());
+    const float size = ui::fit_text_px(f, px * s, room, name);
+    const std::string shown = fit(c, f, size, room, name, false);
+    ui::text_mid(c, f, size, a.x + 20 * s, mid, sel ? ui::kInkBright : ui::kInk, shown.c_str());
 }
 /// A value cell: a choice with arrows at its ends (left, right: whether it can go that way), gold when selected
 void choice_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const std::string& value, bool sel, bool left, bool right, bool fixed = false) {
@@ -1955,8 +1959,10 @@ void choice_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const std::string& value, bool 
     if (left) ui::triangle(c, ImVec2(a.x + in + 11 * s, mid), 9 * s, 0, arrow);
     if (right) ui::triangle(c, ImVec2(b.x - in - 11 * s, mid), 9 * s, 1, arrow);
     ImFont* f = sel ? c.f.strong : c.f.body;
-    const std::string shown = fit(c, f, px, b.x - a.x - 2 * in - (left || right ? 48 : 16) * s, value, sel);   // (room for arrows)
-    ui::text_mid_centre(c, f, px, (a.x + b.x) * 0.5f, mid, ink, shown.c_str());
+    const float room = b.x - a.x - 2 * in - (left || right ? 48 : 16) * s;   // (room for arrows)
+    const float size = ui::fit_text_px(f, px, room, value.c_str());
+    const std::string shown = fit(c, f, size, room, value, sel);
+    ui::text_mid_centre(c, f, size, (a.x + b.x) * 0.5f, mid, ink, shown.c_str());
     if (sel) ui::glow(c, a, b);
 }
 /// A value cell of two halves (a row of two values: On and Off), the chosen one filled
@@ -2011,7 +2017,11 @@ void text_cell(ui::Ctx& c, ImVec2 a, ImVec2 b, const TextField& f, bool sel, boo
     const std::string t(f.text, (size_t)std::clamp(f.len, 0, (int)sizeof f.text - 1));
     if (t.empty() && !typing) {
         ui::text_mid(c, c.f.body, px, x0, mid, sel ? ui::kGoldInk : ui::kDim, placeholder);
-    } else if (!typing) {
+        if (sel) ui::glow(c, a, b);
+        return;
+    }
+    const i18n::Verbatim typed;   // (the player's own text)
+    if (!typing) {
         ui::text_mid(c, font, px, x0, mid, sel ? ui::kGoldInk : ui::kInk, fit(c, font, px, room, t, false).c_str());
     } else {
         const float caret = ui::size_of(font, px, t.substr(0, (size_t)std::clamp(f.caret, 0, (int)t.size())).c_str()).x;
@@ -2405,16 +2415,21 @@ void draw_mods(ui::Ctx& c, float cx0, float cx1, float hx0, float hx1, bool narr
     const char *name = "", *detail = "", *note = "", *mod = "";
     int on = 0, kind = 0;
     std::string help, hint;
+    char line[512];
     if (count && lines[mods_sel].kind == 'm' && host->mod_info(lines[mods_sel].index, &name, &detail, &note, &on)) {
-        help = detail;
-        hint = *note ? std::string(note) + " " : "";
-        hint += mods_grab >= 0 ? "Up or Down moves it; Enter puts it down."
-                               : "A mod lower in the list wins a file two mods have. Its switch and its place apply at the next start.";
+        help = i18n::tr_sentences(detail);
+        hint = *note ? i18n::tr_sentences(note) + " " : "";
+        hint += i18n::tr(mods_grab >= 0 ? "Up or Down moves it; Enter puts it down."
+                         : "A mod lower in the list wins a file two mods have. Its switch and its place apply at the next start.");
     } else if (count && host->cheat_info(lines[mods_sel].index, &name, &mod, &note, &kind, &on)) {
-        help = std::string("A cheat of ") + mod + ".";
-        hint = kind == MKWVK_CHEAT_DATA ? "On and Off apply at once."
-             : kind == MKWVK_CHEAT_MASTER ? "Its file's master code: always on while its mod is."
-                                          : std::string("Not supported: ") + note + ".";
+        snprintf(line, sizeof line, i18n::tr("A cheat of %s."), mod);
+        help = line;
+        if (kind == MKWVK_CHEAT_DATA) hint = i18n::tr("On and Off apply at once.");
+        else if (kind == MKWVK_CHEAT_MASTER) hint = i18n::tr("Its file's master code: always on while its mod is.");
+        else {
+            snprintf(line, sizeof line, i18n::tr("Not supported: %s."), i18n::tr(note));
+            hint = line;
+        }
     }
     const std::string pending_line = restart_pending() ? restart_line(c, 16 * s, hx1 - hx0 - 66 * s) : "";
     ui::Prompt prompt_list[5] = {{ui::kUpDown, "Choose"}, {ui::kLeftRight, "On / Off"}, {ui::kConfirm, "Move"}, {ui::kTabs, "Tabs"},
@@ -2431,11 +2446,13 @@ void draw_mods(ui::Ctx& c, float cx0, float cx1, float hx0, float hx1, bool narr
     if (narrow) {
         const float help_h = (bottom - hh) * 0.4f;
         bottom = std::min(bar_top, c.h - c.safe) - help_h - 16 * s;
-        help_box(c, hx0, hx1, bottom + 8 * s, name, help.c_str(), hint.empty() ? nullptr : hint.c_str(), gold, 0, false, bottom + 8 * s,
+        help_box(c, hx0, hx1, bottom + 8 * s, nullptr, help.c_str(), hint.empty() ? nullptr : hint.c_str(), gold, 0, false, bottom + 8 * s,
                  bar_top - 10 * s);
     } else {
-        help_box(c, hx0, hx1, std::max(hh + 26 * s, c.h * 0.30f), name, help.c_str(), hint.empty() ? nullptr : hint.c_str(), gold, 0,
-                 false, hh + 18 * s, bar_top - 12 * s);
+        const float hy = std::max(hh + 26 * s, c.h * 0.30f);
+        help_box(c, hx0, hx1, hy, nullptr, help.c_str(), hint.empty() ? nullptr : hint.c_str(), gold, 0, false, hh + 18 * s, bar_top - 12 * s);
+        const i18n::Verbatim own_name;   // (the mod's or cheat's name, over its help)
+        ui::text(c, c.f.heading, ui::fit_text_px(c.f.heading, 21 * s, hx1 - hx0, name), ImVec2(hx0, hy - 30 * s), ui::kInk, name);
     }
     const float rh = 40 * s, pitch = 48 * s, top = hh + 24 * s, rx0 = cx0 + 44 * s, rx1 = cx1 - 44 * s, split = rx0 + (rx1 - rx0) * 0.62f;
     int shown = 0;
@@ -2452,7 +2469,9 @@ void draw_mods(ui::Ctx& c, float cx0, float cx1, float hx0, float hx1, bool narr
         if (l.kind == 'm') host->mod_info(l.index, &n, &d, &o, &e);
         else host->cheat_info(l.index, &n, &m, &o, &k, &e);
         if (l.kind == 'h' || l.kind == 's') {   // (a heading: gold for a mod's cheats, quieter for its file's own)
-            const std::string title = l.kind == 'h' ? std::string("Cheats: ") + m : std::string(n);
+            if (l.kind == 'h') snprintf(line, sizeof line, i18n::tr("Cheats: %s"), m);
+            const std::string title = l.kind == 'h' ? line : n;
+            const i18n::Verbatim own_name;
             const float ty = y + rh * 0.62f, px = (l.kind == 'h' ? 19 : 17) * s;
             const std::string t = fit(c, c.f.heading, px, rx1 - rx0 - 40 * s, title, false);
             const float tw = ui::size_of(c.f.heading, px, t.c_str()).x;
@@ -2461,7 +2480,10 @@ void draw_mods(ui::Ctx& c, float cx0, float cx1, float hx0, float hx1, bool narr
             continue;
         }
         const bool selected = i == mods_sel;
-        name_cell(c, ImVec2(rx0, y), ImVec2(split, y + rh), n, selected);
+        {
+            const i18n::Verbatim own_name;
+            name_cell(c, ImVec2(rx0, y), ImVec2(split, y + rh), n, selected);
+        }
         const ImVec2 va(split, y), vb(rx1, y + rh);
         if (l.kind == 'm' && mods_grab == l.index) choice_cell(c, va, vb, "Moving", selected, l.index > 0, true);
         else if (l.kind == 'm' || k == MKWVK_CHEAT_DATA) halves_cell(c, va, vb, "Off", "On", e != 0, selected, false);
@@ -2477,8 +2499,13 @@ void draw_options(ui::Ctx& c) {
     ui::banner(c, hh);
     // the tabs in the banner: dark ink on the tan, the shown one light on a dark inset; the tab keys at their ends (a click there
     // is the previous or the next tab)
-    float tw[TAB_COUNT], total = 0;
-    for (int i = 0; i < TAB_COUNT; i++) tw[i] = tab_shown(i) ? ui::size_of(c.f.heading, 23 * s, tab_titles[i]).x + 56 * s : 0, total += tw[i];
+    float tw[TAB_COUNT], total = 0, tab_px = 23 * s, tab_pad = 28 * s;
+    for (;;) {   // (translated titles: smaller until the strip and its two keys fit the width)
+        total = 0;
+        for (int i = 0; i < TAB_COUNT; i++) tw[i] = tab_shown(i) ? ui::size_of(c.f.heading, tab_px, tab_titles[i]).x + 2 * tab_pad : 0, total += tw[i];
+        if (total <= c.w - 2 * c.safe - 96 * s || tab_px <= 13 * s) break;
+        tab_px -= s, tab_pad = std::max(14 * s, tab_pad - 2 * s);
+    }
     float x = (c.w - total) * 0.5f;
     const float ty = hh * 0.5f + s;
     const char* const keys[2] = {c.pad ? "L" : "Q", c.pad ? "R" : "E"};
@@ -2499,7 +2526,7 @@ void draw_options(ui::Ctx& c) {
             c.d->AddRectFilled(ImVec2(x + 8 * s, ty - 17 * s), ImVec2(x + tw[i] - 8 * s, ty + 17 * s),
                                shown ? ui::rgba(255, 255, 255, 245) : ui::rgba(255, 255, 255, 50), 17 * s);
         }
-        ui::text_mid(c, c.f.heading, 23 * s, x + 28 * s, ty, shown ? ui::kBanner : ui::kBannerInk, tab_titles[i]);
+        ui::text_mid(c, c.f.heading, tab_px, x + tab_pad, ty, shown ? ui::kBanner : ui::kBannerInk, tab_titles[i]);
         hits.add(x, 0, x + tw[i], hh, menu_hit::kTab, i);
         x += tw[i];
     }
@@ -2524,7 +2551,7 @@ void draw_options(ui::Ctx& c) {
         }
     }
     {   // (which build, at the banner's right, so a report can say it without opening the log: as players see it, version_text,
-        // "v3.0.0-rc.1" or "Nightly 46 Ã‚Â· 434712bb"; the log and the bug report keep the whole name. Under it, a development
+        // "v3.0.0-rc.1" or "Nightly 46 · 434712bb"; the log and the bug report keep the whole name. Under it, a development
         // run's own name for what it tests, LONGSHOT_BUILD_NAME (dev.py queue run --desc), when the run sets one; draw_startup shows it too)
         const std::string ver = version_text(LONGSHOT_VERSION);
         const char* named = getenv("LONGSHOT_BUILD_NAME");
@@ -2683,7 +2710,7 @@ void draw_tune_bar(ui::Ctx& c) {
 
     if (restart_changed(r)) {
         ui::diamond(c, ImVec2(bx1 - 20 * s, header_y), 4 * s, ui::kGoldHi);
-        ui::text_mid_centre(c, c.f.body, 12 * s, bx1 - 68 * s, header_y, ui::kGoldHi, "Restart needed");
+        ui::text_mid_right(c, c.f.body, 12 * s, bx1 - 30 * s, header_y, ui::kGoldHi, "Restart needed");
     }
 
     // Active Row widget: Name cell and Value cell
@@ -2711,9 +2738,11 @@ void draw_tune_bar(ui::Ctx& c) {
     } else if (!r.value && r.cheat < 0) {
         tune_prompts[1] = {ui::kConfirm, confirms ? (pending == &r ? "Confirm" : r.name) : r.setting && r.setting->verb ? r.setting->verb : "Open"};
     }
-    const float pw = ui::prompts(c, ImVec2(0, 0), tune_prompts, 4, false);
-    const float px0 = bx0 + (bw - pw) * 0.5f;
-    ui::prompts(c, ImVec2(px0, by1 - 32 * s), tune_prompts, 4, true);
+    ui::Ctx small = c;   // (smaller prompts when they do not fit the bar)
+    const float full = ui::prompts(c, ImVec2(0, 0), tune_prompts, 4, false);
+    if (full > bw - 24 * s) small.s = s * (bw - 24 * s) / full;
+    const float pw = ui::prompts(small, ImVec2(0, 0), tune_prompts, 4, false);
+    ui::prompts(small, ImVec2(bx0 + (bw - pw) * 0.5f, by1 - 32 * s), tune_prompts, 4, true);
 }
 
 void draw_controls(ui::Ctx& c) {
@@ -2777,7 +2806,8 @@ void draw_controls(ui::Ctx& c) {
     ui::text_mid(c, c.f.body, 15 * s, rx0 + 20 * s, top + 27 * s, ui::kDim, "Button");
     const char* titles[kCtlColumns] = {"Input 1", "Input 2", "Keyboard", "Toggle"};
     for (int col = kCtlPrimary; col < kCtlColumns; col++)
-        ui::text_mid_centre(c, c.f.body, 15 * s, (col_x[col] + col_x[col + 1]) * 0.5f, top + 27 * s, ui::kDim, titles[col]);
+        ui::text_mid_centre(c, c.f.body, ui::fit_text_px(c.f.body, 15 * s, col_x[col + 1] - col_x[col] - 4 * s, titles[col]),
+                            (col_x[col] + col_x[col + 1]) * 0.5f, top + 27 * s, ui::kDim, titles[col]);
     top += 43 * s;
     const float rh = 36 * s, pitch = 42 * s;
     int shown = 0;
@@ -2821,8 +2851,10 @@ void draw_controls(ui::Ctx& c) {
                 c.d->AddRectFilled(va, vb, ui::kCellDark);
                 c.d->AddRect(va, vb, ui::kEdge, 0, std::max(1.0f, s));
                 c.d->AddRectFilled(va + ImVec2(in, in), vb - ImVec2(in, in), ui::kListen);
-                const std::string prompt = fit(c, c.f.strong, 16.5f * s, b - a - 2 * in, keyboard ? "Press key" : "Press button", false);
-                ui::text_mid_centre(c, c.f.strong, 16.5f * s, (a + b) * 0.5f, y + rh * 0.5f, ui::kInkBright, prompt.c_str());
+                const char* ask = keyboard ? "Press key" : "Press button";
+                const float px = ui::fit_text_px(c.f.strong, 16.5f * s, b - a - 2 * in, ask);
+                const std::string prompt = fit(c, c.f.strong, px, b - a - 2 * in, ask, false);
+                ui::text_mid_centre(c, c.f.strong, px, (a + b) * 0.5f, y + rh * 0.5f, ui::kInkBright, prompt.c_str());
                 ui::glow(c, va, vb);
             } else {
                 choice_cell(c, va, vb, v, here, false, false, disabled);
@@ -2974,7 +3006,7 @@ void draw_inventory(ui::Ctx& c) {
             px0 = nx + side + 18 * s;
         }
         char range[64];
-        snprintf(range, sizeof range, "%dÃ¢â‚¬â€œ%d of %d", first - begin + 1, std::min(end, first + inventory_capacity) - begin, end - begin);
+        snprintf(range, sizeof range, "%d–%d of %d", first - begin + 1, std::min(end, first + inventory_capacity) - begin, end - begin);
         ui::text_mid(c, c.f.body, 15 * s, px0, my, ui::kSoft, range);
         if (have >= 0) {
             const float bw = ui::size_of(c.f.strong, 18 * s, "Edit amount").x + 36 * s;
@@ -3096,7 +3128,7 @@ void draw_teleport(ui::Ctx& c) {
         c.d->PushClipRect(ImVec2(left, detail), ImVec2(a.x - 12 * s, detail + strip), true);
         ui::text_mid(c, c.f.strong, 18 * s, left, my - 10 * s, ui::kInkBright, teleport_names[teleport_choice]);
         char where[64];
-        snprintf(where, sizeof where, note ? "%s Ã‚Â· %s" : "%s", teleport_sections[teleport_section_of(teleport_choice)].name, note);
+        snprintf(where, sizeof where, note ? "%s · %s" : "%s", teleport_sections[teleport_section_of(teleport_choice)].name, note);
         ui::text_mid(c, c.f.body, 15 * s, left, my + 12 * s, ui::kAccent, where);
         c.d->PopClipRect();
         ui::button(c, a, b, "Travel", false);
@@ -3139,7 +3171,12 @@ void draw_debug_warning(ui::Ctx& c) {
 }
 
 void draw_ask(ui::Ctx& c) {
-    const float s = c.s, W = 560 * s, H = 232 * s;
+    const float s = c.s, W = 560 * s;
+    const bool preview = output_preview_countdown > 0;
+    const std::string ask = preview ? "" : i18n::tr("Restart to apply ") + restart_list(i18n::tr(" and ")) + "?";
+    // (two lines of the question fit as laid out; each line more moves what is under it down)
+    const float more = preview ? 0 : std::max(0.0f, ui::para(c, c.f.body, 19 * s, ImVec2(), 0, ask.c_str(), W - 56 * s, false) - 45 * s);
+    const float H = 232 * s + more;
     const ImVec2 p((c.w - W) * 0.5f, (c.h - H) * 0.5f), q = p + ImVec2(W, H);
     ui::shadow(c, p, q, 30 * s, 1.0f, 8 * s);
     c.d->AddRectFilled(p, q, ui::rgba(36, 28, 19, 250));
@@ -3147,7 +3184,6 @@ void draw_ask(ui::Ctx& c) {
     const float hb = 50 * s;   // (a tan title strip, as the banner, its title in dark ink)
     c.d->AddRectFilledMultiColor(p, ImVec2(q.x, p.y + hb), ui::kBannerTop, ui::kBannerTop, ui::kBanner, ui::kBanner);
     c.d->AddRectFilled(ImVec2(p.x, p.y + hb - 3 * s), ImVec2(q.x, p.y + hb), ui::kBannerEdge);
-    const bool preview = output_preview_countdown > 0;
     ui::text_mid_centre(c, c.f.heading, 23 * s, (p.x + q.x) * 0.5f, p.y + hb * 0.5f, ui::kBannerInk,
                        preview ? "Keep changes?" : "Restart Needed");
     if (preview) {
@@ -3155,11 +3191,11 @@ void draw_ask(ui::Ctx& c) {
         snprintf(countdown, sizeof countdown, i18n::tr("Restoring in %d seconds."), output_preview_countdown);
         ui::para(c, c.f.body, 19 * s, ImVec2(p.x + 28 * s, p.y + 64 * s), ui::kInk, countdown, W - 56 * s);
     } else {
-        const std::string ask = i18n::tr("Restart to apply ") + restart_list(i18n::tr(" and ")) + "?";
         ui::para(c, c.f.body, 19 * s, ImVec2(p.x + 28 * s, p.y + 64 * s), ui::kInk, ask.c_str(), W - 56 * s);
-        ui::text_mid(c, c.f.body, 16 * s, p.x + 28 * s, p.y + 124 * s, ui::kSoft, "Progress since your last save is lost.");
+        const char* lost = "Progress since your last save is lost.";
+        ui::text_mid(c, c.f.body, ui::fit_text_px(c.f.body, 16 * s, W - 56 * s, lost), p.x + 28 * s, p.y + 124 * s + more, ui::kSoft, lost);
     }
-    const float bw = 210 * s, bh = 46 * s, gap = 24 * s, by = p.y + 160 * s, x0 = (p.x + q.x) * 0.5f - bw - gap * 0.5f;
+    const float bw = 210 * s, bh = 46 * s, gap = 24 * s, by = p.y + 160 * s + more, x0 = (p.x + q.x) * 0.5f - bw - gap * 0.5f;
     const char* labels[2] = {preview ? "No" : "Later", preview ? "Yes" : "Restart Now"};
     for (int i = 0; i < 2; i++) {
         const ImVec2 a(x0 + i * (bw + gap), by), b = a + ImVec2(bw, bh);
@@ -3272,6 +3308,7 @@ struct Tab {
     /// Each piece of t: a digit alone (in its even cell), or a run of what is not one (drawn whole). fn(begin, end, x, width)
     template <class Fn>
     float pieces(const char* t, float x, Fn fn) const {
+        t = i18n::tr(t);
         const float x0 = x;
         for (const char* q = t; *q;) {
             const char* e = q + 1;
@@ -3486,10 +3523,12 @@ void draw_fps(ui::Ctx& c, bool under_banner) {
     if (foot) {   // (the footer, at the column's foot: the version, as the banner says it; at Dev the CPU, the GPU, its driver. A line
         // too long for the column's width loses its end)
         static std::string cpu, gpu, drv, fit[6], fit_lines[2];
-        static const std::string ver = std::string("Wondershot ") + version_text(LONGSHOT_VERSION) + " Ã‚Â· built on Longshot by MagicBeanDev";
+        static const std::string ver = std::string("Wondershot ") + version_text(LONGSHOT_VERSION) + " · built on Longshot by MagicBeanDev";
         static float fit_w = 0;
         if (gpu.empty()) cpu = hardware_cpu_name(bug_report::cpu_name()), gpu = hardware_gpu_name(device_name_text()), drv = driver_text(), fit_w = 0;
-        const auto shorten = [&](std::string t, float room) {
+        const auto shorten = [&](const std::string& english, float room) {
+            std::string t = i18n::tr_text(english);
+            const i18n::Verbatim cut_as_is;
             if (lab.width(t.c_str()) <= room) return t;
             while (!t.empty() && lab.width((t + "...").c_str()) > room) {
                 t.pop_back();
@@ -3521,6 +3560,7 @@ void draw_fps(ui::Ctx& c, bool under_banner) {
         float fy = top + h - foot * lh;
         for (int i = 0; i < foot; i++) {
             const std::string& t = fit[foot_lines[i]];
+            const i18n::Verbatim translated_already;
             lab.draw(c.d, at(lab.width(t.c_str())), fy + 1 * s, soft, t.c_str(), s), fy += lh;
         }
     }

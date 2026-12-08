@@ -51,5 +51,12 @@ MENU_MODULE(wonder_online) {
     status.key = "wonder_online_status"; status.label = "Connection status";
     status.help = "Your random network identity is saved automatically and stays the same when you change your name. Existing save folders are preserved.";
     status.kind = menu::Kind::Action; status.text = [](int) { return online_status_text(); };
+    // (the whole status under the help too: the value's cell is too narrow for it in any language)
+    status.hint = [](int, int variant) -> const char * {
+        static std::string said;
+        if (variant >= 0) return nullptr;
+        said = online_status_text();
+        return said.c_str();
+    };
     page.row(std::move(status));
 }

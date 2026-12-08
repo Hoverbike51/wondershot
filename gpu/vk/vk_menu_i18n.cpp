@@ -28,7 +28,8 @@ namespace mkwvk::i18n {
 
 namespace {
 
-/// A printf conversion at f (after its '%'): its length, and its kind ('s' text, 'n' a number, 'c' a character, '%'), or 0
+/// A printf conversion at f (after its '%'): its length, and its kind ('s' text, 'n' a number, 'h' a hex one, 'c' a
+/// character, '%'), or 0
 size_t conversion(const char* f, char& kind) {
     size_t i = 0;
     while (f[i] && strchr("-+#0", f[i])) i++;   // (not ' ': "80% suits" is a percent sign, not a "% s")
@@ -40,7 +41,8 @@ size_t conversion(const char* f, char& kind) {
     while (f[i] == 'l' || f[i] == 'h' || f[i] == 'z') i++;
     switch (f[i]) {
     case 's': kind = 's'; return i + 1;
-    case 'd': case 'u': case 'f': case 'x': case 'g': kind = 'n'; return i + 1;
+    case 'd': case 'u': case 'f': case 'g': kind = 'n'; return i + 1;
+    case 'x': case 'X': kind = 'h'; return i + 1;
     case 'c': kind = 'c'; return i + 1;
     case '%': kind = '%'; return i + 1;
     default: return 0;
@@ -78,6 +80,7 @@ bool match_format(const char* f, const char* t, std::vector<std::string>& args) 
         // (a text or a number: each length from the shortest, the rest of the format matched after it)
         for (size_t len = 1; t[len - 1]; len++) {
             if (kind == 'n' && !strchr("0123456789.-+x", t[len - 1])) break;
+            if (kind == 'h' && !strchr("0123456789abcdefABCDEF", t[len - 1])) break;
             args.emplace_back(t, len);
             if (match_format(f, t + len, args)) return true;
             args.pop_back();
@@ -104,6 +107,20 @@ std::string fill_format(const char* fmt, const std::vector<std::string>& args) {
     return out;
 }
 
+/// The characters of a format outside its conversions
+size_t literal_length(const char* f) {
+    size_t n = 0;
+    while (*f) {
+        char kind = 0;
+        const size_t c = *f == '%' ? conversion(f + 1, kind) : 0;
+        if (c) f += 1 + c;
+        else f++, n++;
+    }
+    return n;
+}
+
+thread_local int verbatim = 0;   // (Verbatim: a name of the player's or a file's is being drawn)
+
 struct Table {
     std::unordered_map<std::string_view, const char*> exact;   // (keys: the table's own texts, which live for the process)
     std::vector<const menu_i18n::Entry*> formats;   // (the entries with printf conversions)
@@ -126,6 +143,9 @@ const Table& table(int lang) {
                 }
             }
         }
+        // (the format with the most of its own words first: "ExeFS: %d patch files." before "ExeFS: %s.")
+        std::stable_sort(t[lang]->formats.begin(), t[lang]->formats.end(),
+                         [](const menu_i18n::Entry* a, const menu_i18n::Entry* b) { return literal_length(a->en) > literal_length(b->en); });
     });
     return *t[lang];
 }
@@ -284,9 +304,24 @@ const char* lang_name(int index) {
     return l.name;
 }
 
+Verbatim::Verbatim(bool on) : on_(on) { verbatim += on_; }
+Verbatim::~Verbatim() { verbatim -= on_; }
+
+std::string tr_sentences(const std::string& s) {
+    std::string out;
+    for (size_t at = 0; at < s.size();) {
+        size_t end = s.find(". ", at);
+        end = end == std::string::npos ? s.size() : end + 1;
+        if (!out.empty()) out += ' ';
+        out += tr_text(s.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
+}
+
 std::string tr_text(const std::string& s) {
     const int lang = lang_now();
-    if (s.empty() || !lang) return s;
+    if (s.empty() || !lang || verbatim) return s;
     const Table& t = table(lang);
     if (auto it = t.exact.find(s); it != t.exact.end()) return it->second;
     for (const menu_i18n::Entry* e : t.formats) {
@@ -298,7 +333,7 @@ std::string tr_text(const std::string& s) {
 
 const char* tr(const char* s) {
     const int lang = lang_now();
-    if (!s || !*s || !lang) return s;
+    if (!s || !*s || !lang || verbatim) return s;
     const Table& t = table(lang);
     if (auto it = t.exact.find(s); it != t.exact.end()) return it->second;
     if (t.formats.empty()) return s;

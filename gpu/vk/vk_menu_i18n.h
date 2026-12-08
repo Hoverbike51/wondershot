@@ -43,5 +43,18 @@ std::vector<std::pair<std::string, std::string>> names_shown_since();
 /// of the table's printf formats ("%d of %d") is translated through it. The pointer stays good for the process's life
 const char* tr(const char* s);
 std::string tr_text(const std::string& s);
+/// A text of several sentences (the Mods tab's lines, host/mods.c), each looked up on its own
+std::string tr_sentences(const std::string& s);
+/// While one lives (and is on), tr and tr_text give a text back as it is, on this thread: for a name that is the player's or
+/// a file's own, which must not be translated when it happens to be one of the menu's words
+struct Verbatim {
+    explicit Verbatim(bool on = true);
+    ~Verbatim();
+    Verbatim(const Verbatim&) = delete;
+    Verbatim& operator=(const Verbatim&) = delete;
+
+private:
+    bool on_;
+};
 
 }  // namespace mkwvk::i18n

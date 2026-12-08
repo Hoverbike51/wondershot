@@ -903,10 +903,21 @@ int wonder_online_ui(int action, void *data, unsigned size) {
                 std::lock_guard<std::mutex> lock(active->mutex);
                 for (unsigned n = 0; n < MAX_NODES; ++n) players += (active->members >> n) & 1;
                 for (auto &[n, peer] : active->peers) { open += peer->open; relayed += peer->open && peer->route == 2; }
-                text = (active->node == 0 ? "Hosting: " : "In a room: ") + std::to_string(players) + " of " + std::to_string(active->capacity) +
-                       " PCs. " + std::to_string(open) + " of " + std::to_string(active->peers.size()) + " connections open";
-                if (open) text += relayed == open ? " through Cloudflare TURN." : relayed ? " (" + std::to_string(relayed) + " through TURN)." : " (direct P2P).";
-                else text += ".";
+                // (whole formats: the overlay translates them, gpu/vk/menu_i18n.h)
+                static const char *const formats[2][4] = {
+                    {"Hosting: %u of %u PCs. %u of %u connections open.",
+                     "Hosting: %u of %u PCs. %u of %u connections open through Cloudflare TURN.",
+                     "Hosting: %u of %u PCs. %u of %u connections open (direct P2P).",
+                     "Hosting: %u of %u PCs. %u of %u connections open (%u through TURN)."},
+                    {"In a room: %u of %u PCs. %u of %u connections open.",
+                     "In a room: %u of %u PCs. %u of %u connections open through Cloudflare TURN.",
+                     "In a room: %u of %u PCs. %u of %u connections open (direct P2P).",
+                     "In a room: %u of %u PCs. %u of %u connections open (%u through TURN)."}};
+                const int route = !open ? 0 : relayed == open ? 1 : relayed ? 3 : 2;
+                char line[160];
+                std::snprintf(line, sizeof line, formats[active->node != 0][route], players, (unsigned)active->capacity, open,
+                              (unsigned)active->peers.size(), relayed);
+                text = line;
             } else { std::lock_guard<std::mutex> lock(statusMutex); text = statusText; }
             if (!wonder_profile_available()) text = "Online profile unavailable. Check user/online/profile.json and restart the game.";
             std::snprintf(view->status, sizeof view->status, "%s", text.c_str()); return 1;

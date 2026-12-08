@@ -89,6 +89,7 @@ void text(Ctx&,ImFont*,float,ImVec2,ImU32,const char*) {}
 void text_mid(Ctx&,ImFont*,float,float,float,ImU32,const char*) {}
 void diamond(Ctx&,ImVec2,float,ImU32) {}
 @PARA@
+inline float fit_text_px(ImFont*,float px,float,const char*) { return px; }
 }
 struct Row {int tab;const char* name;};
 constexpr int TAB_AUDIO=1;

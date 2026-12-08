@@ -175,7 +175,10 @@ MENU_MODULE(bindings) {
               .preset_exempt = true,
               .text = MENU_HOOK([](int v) {
                   const unsigned on = host && host->players ? host->players() : 0u;
-                  return std::string(tx_player(v)) + (v == opts.kb_player ? " (keyboard)" : on >> v & 1 ? "" : " (no pad)");
+                  const char* with = v == opts.kb_player ? "%s (keyboard)" : on >> v & 1 ? "%s" : "%s (no pad)";
+                  char b[64];
+                  snprintf(b, sizeof b, with, tx_player(v));
+                  return std::string(b);
               }),
               .on_change = MENU_HOOK(player_chosen)})
         .row({.key = "keyboard_player",

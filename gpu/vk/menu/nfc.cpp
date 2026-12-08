@@ -4,6 +4,7 @@
 // menu/nfc.h); the choice is kept in the options file as any row's, by its place in the list, which refresh_nfc keeps
 // within the list. The parts that ask the host are fenced from a layout-only build (MENU_LAYOUT_ONLY, MENU_HOOK).
 #include "menu_module.h"
+#include "vk_menu_i18n.h"   // (i18n::tr: the lines that name a tag)
 
 #include "menu/nfc.h"
 
@@ -79,6 +80,12 @@ void refresh_nfc() {
     menu_row_top(&nfc_choice, std::max(0, nfc_listed - 1));
     nfc_said.clear();
 }
+/// A line naming a tag: the format translated first, so the tag's own name is never looked up
+void nfc_said_of(const char* format, const char* tag) {
+    char b[384];
+    snprintf(b, sizeof b, i18n::tr(format), tag);
+    nfc_said = b;
+}
 void nfc_press(bool tap) {
     if (!can_nfc()) return;
     if (!tap) {
@@ -87,11 +94,12 @@ void nfc_press(bool tap) {
     } else if (!nfc_listed) {
         nfc_said = "There is no tag to tap: add one on the Longshot Launcher's NFC page.";
     } else if (!host->nfc_tap(nfc_choice)) {
-        nfc_said = std::string("\"") + host->nfc_name(nfc_choice) + "\" is not an NFC tag's dump.";
+        nfc_said_of("\"%s\" is not an NFC tag's dump.", host->nfc_name(nfc_choice));
     } else {
-        nfc_said = std::string("\"") + host->nfc_name(nfc_choice) + ((host->nfc_state() & 2) || (host->nfc_state() & 8)
-                       ? "\" is at the reader: close the menu and the game reads it."
-                       : "\" is at the reader. The game is not asking for one yet: it reads it when it does.");
+        nfc_said_of((host->nfc_state() & 2) || (host->nfc_state() & 8)
+                        ? "\"%s\" is at the reader: close the menu and the game reads it."
+                        : "\"%s\" is at the reader. The game is not asking for one yet: it reads it when it does.",
+                    host->nfc_name(nfc_choice));
     }
 }
 /// (the scan's state since the last ask: changed, the tab drawn again; ended with a tag saved, the list asked again)

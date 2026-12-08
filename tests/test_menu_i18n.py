@@ -11,6 +11,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import menu_i18n  # noqa: E402
 from menu_model_fixture import menu_sources  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +28,7 @@ def c_strings(text):
 
 def conversions(s):
     """The printf conversions of s in order (as vk_menu_i18n.cpp conversion() reads them; not ' ': "80% suits" is a sign)"""
-    return re.findall(r'%[-+#0]*\d*(?:\.\d+)?[lhz]*[sducxgf%]', s)
+    return re.findall(r'%[-+#0]*\d*(?:\.\d+)?[lhz]*[sducxXgf%]', s)
 
 
 def tables():
@@ -44,6 +46,8 @@ class MenuI18nTests(unittest.TestCase):
     def setUp(self):
         self.tables, self.langs = tables()
         self.menu = set(c_strings(menu_sources()))   # (vk_menu.cpp's texts and its modules', gpu/vk/menu/: #1633)
+        # (and the other files whose texts the overlay draws: the Online tab's, the Mods tab's lines)
+        self.menu |= {t for _, _, s in menu_i18n.source_texts() for t in (s, s.rstrip(" "))}
 
     def test_languages(self):
         self.assertEqual(self.langs[0], ("en", "English", "nullptr", "0"))
@@ -63,10 +67,7 @@ class MenuI18nTests(unittest.TestCase):
     def test_current_hints_are_translated(self):
         # Whole-string lookup needs the complete hint. Dropping a stale entry and lowering its count is not a fix.
         hints = {
-            "controls": (
-                "Gamepad: the D-pad moves, A binds, B goes back. Ocarina note keys are only notes while "
-                "the ocarina waits for one; away from it they do their other jobs."
-            ),
+            "controls": "Gamepad: the D-pad moves, A binds, B goes back.",
             "automatic button prompts": (
                 "Those of the first controller, from its type and name (SDL's). With none, the keyboard's (the Switch's with XInput "
                 "alone)."

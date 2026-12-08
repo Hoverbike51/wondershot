@@ -991,11 +991,19 @@ static void mod_text(Mod *m) {
     char *d = m->detail;
     const size_t dn = sizeof m->detail;
 #define ADD(...) (k += (size_t)snprintf(d + k, k < dn ? dn - k : 0, __VA_ARGS__), k = k < dn ? k : dn - 1)
-    if (m->romfs && m->start_enabled) ADD("RomFS: %d file%s (%d replace%s the game's, %d added). ", m->files, m->files == 1 ? "" : "s",
-                                         m->replaced, m->replaced == 1 ? "s" : "", m->added);
+    /* (whole sentences for each count's form: the overlay translates them one by one, gpu/vk/menu_i18n.h) */
+    if (m->romfs && m->start_enabled)
+        ADD(m->files == 1 ? (m->replaced == 1 ? "RomFS: %d file (%d replaces the game's, %d added). " : "RomFS: %d file (%d replace the game's, %d added). ")
+                          : (m->replaced == 1 ? "RomFS: %d files (%d replaces the game's, %d added). " : "RomFS: %d files (%d replace the game's, %d added). "),
+            m->files, m->replaced, m->added);
     else if (m->romfs) ADD("RomFS files. ");
-    if (m->exefs_files) ADD("ExeFS: %d patch file%s%s. ", m->exefs_files, m->exefs_files == 1 ? "" : "s",
-                            m->exefs_built ? (m->exefs_built == m->exefs_files ? ", built into the game" : ", some built into the game") : "");
+    if (m->exefs_files) {
+        const int one = m->exefs_files == 1;
+        ADD(!m->exefs_built ? (one ? "ExeFS: %d patch file. " : "ExeFS: %d patch files. ")
+            : m->exefs_built == m->exefs_files ? (one ? "ExeFS: %d patch file, built into the game. " : "ExeFS: %d patch files, built into the game. ")
+            : (one ? "ExeFS: %d patch file, some built into the game. " : "ExeFS: %d patch files, some built into the game. "),
+            m->exefs_files);
+    }
     else if (m->exefs) ADD("ExeFS: no patch files (.ips, .pchtxt). ");
     if (m->cheat_count) ADD("Cheats: %d. ", m->cheat_count);
     else if (m->cheats) ADD("Cheats: no file for this game version. ");
@@ -1006,11 +1014,14 @@ static void mod_text(Mod *m) {
     if (m->exefs_waiting && !m->enabled)   /* (the build leaves out the patches of a mod that is off) */
         ADD("Its ExeFS patches are not applied while it is off. ");
     else if (m->exefs_waiting)
-        ADD("%d ExeFS patch file%s %s not in the game yet: build the game again (Longshot Builder) to apply %s. ", m->exefs_waiting,
-            m->exefs_waiting == 1 ? "" : "s", m->exefs_waiting == 1 ? "is" : "are", m->exefs_waiting == 1 ? "it" : "them");
+        ADD(m->exefs_waiting == 1 ? "%d ExeFS patch file is not in the game yet: build the game again (Longshot Builder) to apply it. "
+                                  : "%d ExeFS patch files are not in the game yet: build the game again (Longshot Builder) to apply them. ",
+            m->exefs_waiting);
     if (m->exefs_built && !m->enabled)
         ADD("Its ExeFS patches stay in the game until it is built again. ");
-    if (m->exefs_other) ADD("%d ExeFS patch file%s for another game version. ", m->exefs_other, m->exefs_other == 1 ? " is" : "s are");
+    if (m->exefs_other)
+        ADD(m->exefs_other == 1 ? "%d ExeFS patch file is for another game version. " : "%d ExeFS patch files are for another game version. ",
+            m->exefs_other);
     if (m->exefs_bad) ADD("ExeFS: %s. ", m->exefs_note[0] ? m->exefs_note : "a patch file cannot be applied");
     if (k && d[k - 1] == ' ') d[--k] = 0;
 #undef ADD
