@@ -12,7 +12,7 @@
 - **Local multiplayer** for up to four players.
 - **HDR** with in-game controls and **DualSense HD haptics** over USB.
 - **F1 / Insert or start and select** opens recomp settings in game.
-- You give each Yoshi your own colour, under Cheats in the Insert / F1 menu.
+- You can give each Yoshi your own colour, under Cheats in the Insert / F1 menu.
 
 ## Setup
 
