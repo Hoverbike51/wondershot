@@ -1,0 +1,32 @@
+<Window x:Class="WondershotBuilder.UpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Updating Wondershot Builder" Width="464" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" Icon="wonder.ico" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="ClearType">
+    <!-- The Builder's own update, shown by the downloaded copy while it replaces the installed files -->
+    <Border Margin="12" CornerRadius="10" Background="{StaticResource WindowBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1"
+            MouseLeftButtonDown="Window_Drag">
+        <Border.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.45" Color="Black"/></Border.Effect>
+        <Grid>
+            <StackPanel Margin="28,22,28,24">
+                <TextBlock Text="WONDERSHOT" FontFamily="{StaticResource Display}" FontSize="30" Foreground="White" TextWrapping="NoWrap"/>
+                <TextBlock Text="Super Mario Bros. Wonder – Builder" FontSize="12.5" Foreground="{StaticResource SoftBrush}" Margin="1,0,0,0"/>
+                <Border Height="1" Margin="0,14,0,16" Background="{StaticResource LineBrush}"/>
+                <TextBlock x:Name="Status" Text="Preparing…" FontSize="13" Foreground="{StaticResource DimBrush}"/>
+                <ProgressBar x:Name="Bar" Value="0" Margin="0,12,0,0"/>
+                <!-- Hidden, not collapsed, until the first percentage: the window keeps its size -->
+                <TextBlock x:Name="Percent" Text="0%" Visibility="Hidden" FontSize="13" Foreground="White" FontWeight="SemiBold" Margin="2,8,2,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0">
+                <Button Style="{StaticResource ChromeButton}" Click="Minimize_Click" ToolTip="Minimize">
+                    <Rectangle Width="11" Height="1.5" Fill="White" VerticalAlignment="Center" Margin="0,8,0,0"/>
+                </Button>
+                <Button Style="{StaticResource ChromeButton}" Click="Close_Click" ToolTip="Hide this window. The update carries on.">
+                    <Path Stroke="White" StrokeThickness="1.5" Data="M0,0 L10,10 M10,0 L0,10"/>
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>
