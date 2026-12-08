@@ -150,7 +150,6 @@ def main():
     ap.add_argument("--no-update", action="store_true", help="Skip the update check and automatic rebuild this time")
     ap.add_argument("--game-files", choices=["copy", "link"], default="link")
     ap.add_argument("--work", type=Path, help=argparse.SUPPRESS)
-    ap.add_argument("--portable", action=argparse.BooleanOptionalAction, help=argparse.SUPPRESS)
     a = ap.parse_args()
     folder = a.out.expanduser().resolve()
     if a.check and not a.game:
@@ -172,8 +171,6 @@ def main():
         if not rebuild:
             play(folder)
         a.game, a.game_files = rebuild
-        if a.portable is None and builder.own_workspace_build(str(folder)):
-            a.portable = True   # (built portably by a release before the marker)
         print(f"Rebuilding your game for {have}…", flush=True)
     if not a.game:
         ap.print_help()
@@ -195,8 +192,6 @@ def main():
            "--out", str(folder), "--jobs", str(a.jobs), "--game-files", a.game_files]
     if a.work:
         cmd.extend(["--work", str(a.work.resolve())])
-    if a.portable is not None:
-        cmd.append("--portable" if a.portable else "--no-portable")
     if a.check:
         checked = subprocess.run(cmd + ["--check"], stdout=subprocess.PIPE, text=True)
         print(checked.stdout, end="")

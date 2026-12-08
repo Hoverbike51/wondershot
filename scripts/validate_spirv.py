@@ -9,8 +9,8 @@ python -I scripts/validate_spirv.py "D:\\Games\\Longshot\\cache\\longshot_progra
 python -I scripts/validate_spirv.py <file> --all                                        (every program)
 python -I scripts/validate_spirv.py <file> --key a5da9f84b72d1471                       (the programs whose key starts so)
 
-A stage whose SPIR-V is in the shader store (gpu/vk/spirv_pack.h) is read from it: --store names its folder, else the
-player's (LONGSHOT_SHADER_STORE, then %LOCALAPPDATA%\\Longshot\\shaders or ~/.cache/longshot/shaders). The store must be
+A stage whose SPIR-V is in the shader store (gpu/vk/spirv_pack.h) is read from it: --store names its folder, else
+LONGSHOT_SHADER_STORE, else shaders/ beside the cache. The store must be
 the one the cache's head names, and each stage the store does not give (another blob at its place, or none) is a failure:
 a run that could not read the stages it found does not pass.
 
@@ -67,15 +67,12 @@ def records(path, want):
             f.seek(at + size)
 
 
-def store_dir():
-    """The player's shader store folder, as gpu/vk/spirv_pack.h default_dir finds it ("" for none)"""
+def store_dir(cache):
+    """The shader store a game folder's program cache uses, as gpu/vk/spirv_pack.h default_dir finds it ("" for none)"""
     s = os.environ.get("LONGSHOT_SHADER_STORE")
     if s:
         return "" if s == "0" else s
-    if os.name == "nt":
-        return os.path.join(os.environ["LOCALAPPDATA"], "Longshot", "shaders") if os.environ.get("LOCALAPPDATA") else ""
-    x = os.environ.get("XDG_CACHE_HOME", "")
-    return os.path.join(x if x.startswith("/") else os.path.expanduser("~/.cache"), "longshot", "shaders")
+    return os.path.join(os.path.dirname(os.path.abspath(cache)), "shaders")
 
 
 def cache_store(path):
@@ -253,7 +250,7 @@ def main(argv=None):
     p.add_argument("--key", action="append", default=[], help="a program key (hex) or its start; may be given again")
     p.add_argument("--out", help="where failing stages are written (default: spirv_failures beside the cache)")
     p.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
-    p.add_argument("--store", default=None, help="the shader store's folder (default: the player's)")
+    p.add_argument("--store", default=None, help="the shader store's folder (default: shaders beside the cache)")
     a = p.parse_args(argv)
     val, dis = find_tool("spirv-val"), find_tool("spirv-dis")
     if not val:
@@ -267,7 +264,7 @@ def main(argv=None):
         return a.all or bool(kind & FALLBACK)
 
     programs, checked_stages, missing, failed, groups = 0, 0, 0, [], collections.defaultdict(list)
-    store = Store(store_dir() if a.store is None else a.store)
+    store = Store(store_dir(a.cache) if a.store is None else a.store)
     named = cache_store(a.cache)
     if named and store.id != named:
         # (its stages in the store are not checked against another's blobs: each counts as not read)

@@ -326,7 +326,6 @@ class Builder(QWidget):
         self.portable = QCheckBox("Store the build workspace in the install folder")
         self.portable.setChecked(bool(saved.get("portable", True)))
         self.portable.toggled.connect(self.save)
-        self.portable.toggled.connect(lambda _: self.refresh_buttons())
         fields.addWidget(self.portable)
         self.workspace = label(fields, "", "dim")
         fields.addStretch()
@@ -456,10 +455,6 @@ class Builder(QWidget):
         key = hashlib.sha256(os.fsencode(self.folder)).hexdigest()[:20]
         return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "wondershot" / key / "build-workspace"
 
-    def portable_install(self):
-        """Both choices keep everything in the install folder: the game then keeps its shader store there too."""
-        return self.modes.checkedId() == 1 and self.portable.isChecked()
-
     def save(self):
         short(self.workspace, str(self.work()), self.width() - 360)
         try:
@@ -504,9 +499,7 @@ class Builder(QWidget):
         tagged = self.launcher.builder.BUILDER_TAG.fullmatch
         # (a build from source has no release to compare: it can always be built again)
         outdated = not (tagged(version) and tagged(self.version)) or self.launcher.builder.newer(self.version, version)
-        marked = (self.folder / self.launcher.builder.PORTABLE_MARKER).is_file()
         changed = bool(files and files != ("copy" if self.modes.checkedId() == 1 else "link")
-                       or stamp and marked != self.portable_install()
                        or self.valid and source and Path(source).resolve() != Path(self.game).resolve())
         self.current = installed and not outdated and not changed
         self.build.setText("BUILD WONDERSHOT" if not installed else "UPDATE WONDERSHOT" if outdated else
@@ -592,8 +585,7 @@ class Builder(QWidget):
         except OSError:
             pass
         self.execute(["--game", self.game, "--out", str(self.folder), "--work", str(self.work()),
-                      "--jobs", str(self.args.jobs), "--game-files", "copy" if self.modes.checkedId() else "link",
-                      "--portable" if self.portable_install() else "--no-portable"], False)
+                      "--jobs", str(self.args.jobs), "--game-files", "copy" if self.modes.checkedId() else "link"], False)
 
     def execute(self, args, checking):
         if self.process:
