@@ -210,10 +210,14 @@ public partial class MainWindow : Window
         WorkspaceText.ToolTip = path;
     }
 
+    /// Both choices keep everything in the install folder: the game then keeps its shader store there too
+    bool PortableInstall() => FilesCopy.IsChecked == true && PortableWorkspace.IsChecked == true;
+
     void PortableWorkspace_Click(object sender, RoutedEventArgs e)
     {
         RefreshWorkspacePath();
         SaveSettings();
+        RefreshBuildButton();
     }
 
     async void DeleteCache_Click(object sender, RoutedEventArgs e)
@@ -295,7 +299,7 @@ public partial class MainWindow : Window
         if (tools == null || game == null || !gameOk || updatingBuilder || !DeleteCacheButton.IsEnabled) return;
         var copy = FilesCopy.IsChecked == true;
         var work = BuildWorkspace();
-        var args = new List<string> { "--game", game, "--out", outDir, "--work", work, "--game-files", copy ? "copy" : "link" };
+        var args = new List<string> { "--game", game, "--out", outDir, "--work", work, "--game-files", copy ? "copy" : "link", PortableInstall() ? "--portable" : "--no-portable" };
         args.AddRange(extra);
         SaveSettings();
         log.Clear();
@@ -491,6 +495,7 @@ public partial class MainWindow : Window
                                          || Newer(have, version) || (updateTag != null && Newer(updateTag, version)));
         var changed = stamp != null && !outdated
                       && ((stamp.GetValueOrDefault("files") is { Length: > 0 } files && files != (FilesCopy.IsChecked == true ? "copy" : "link"))
+                          || PortableInstall() != File.Exists(Path.Combine(outDir, "wondershot_portable.txt"))
                           || (gameOk && game != null && stamp.GetValueOrDefault("game") is { Length: > 0 } from && !SamePath(from, game)));
         upToDate = stamp != null && !outdated && !changed;
 

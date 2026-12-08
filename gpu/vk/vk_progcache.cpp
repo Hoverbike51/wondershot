@@ -223,7 +223,8 @@ void disk_init() {
             if (read_head && head[1] && !store_on && !disk_zstd && !spirv_pack::default_dir().empty()) {
                 fclose(f);
                 logf("vk: program cache %s: the shader store it names (%08x) did not open: this run without the cache, kept for "
-                     "the next", path.c_str(), head[1]);
+                     "the next. Check that %s (%s) can be written", path.c_str(), head[1], spirv_pack::default_dir().c_str(),
+                     spirv_pack::dir_source());
                 return;
             }
             // (records naming a store that is gone, or another: their SPIR-V is not there to read. The whole file starts over,
@@ -333,8 +334,12 @@ void disk_init() {
         disk_path = path;
         disk_on = disk_out != nullptr && disk_in != nullptr;
         logf("vk: program cache %s: %zu program keys kept, %lld KB", path.c_str(), disk_records.size(), (long long)(good >> 10));
-        if (store_on) logf("vk: shader store %s: %zu SPIR-V blobs, for every game folder", store.folder().c_str(), store.blob_count());
-        else if (!disk_zstd) logf("vk: shader store: none (%s): each record keeps its SPIR-V", spirv_pack::default_dir().empty() ? "LONGSHOT_SHADER_STORE=0" : "not opened");
+        if (store_on) logf("vk: shader store %s (%s): %zu SPIR-V blobs", store.folder().c_str(), spirv_pack::dir_source(), store.blob_count());
+        else if (!disk_zstd) {
+            if (const std::string dir = spirv_pack::default_dir(); dir.empty()) logf("vk: shader store: none (LONGSHOT_SHADER_STORE=0): each record keeps its SPIR-V");
+            else logf("vk: shader store %s (%s): could not be opened for writing, none other is used: each record keeps its SPIR-V",
+                      dir.c_str(), spirv_pack::dir_source());
+        }
     });
 }
 

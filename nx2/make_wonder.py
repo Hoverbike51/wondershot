@@ -3,7 +3,7 @@
 
     python -I nx2/make_wonder.py --check --game <.nup or folder>
     python -I nx2/make_wonder.py --game <.nup or folder> --out <folder> [--work <folder>] [--tools <folder>] [--jobs <n>]
-                                 [--game-files link|copy]
+                                 [--game-files link|copy] [--portable | --no-portable]
     python -I nx2/make_wonder.py --check-update                      (is there a newer Wondershot release on GitHub?)
     python -I nx2/make_wonder.py --update-builder <tag>              (install and report the new Builder app's path)
     ... --update-to <tag> --update-url <url>                         (with a build: the release's sources first, then what changed)
@@ -30,6 +30,7 @@ own line of stdout:
     @@error <text>           stopped
 """
 import argparse
+import filecmp
 import hashlib
 import os
 import re
@@ -729,7 +730,38 @@ class CompileProgress:
             progress("compile", self.done / self.total)
 
 
-def build(game, out, work, tools, jobs, update=None, files="link"):
+PORTABLE_MARKER = "wondershot_portable.txt"   # (read beside the game: gpu/vk/spirv_pack.h)
+
+
+def mark_portable(out, portable):
+    """True: the game keeps its shader store in the folder; False: in the user's cache folder; None: as the folder already
+    is (a command-line rebuild). The marker holds no path, so the folder can be moved."""
+    marker = os.path.join(out, PORTABLE_MARKER)
+    if portable:
+        with open(marker, "w", encoding="utf-8", newline="\n") as f:
+            f.write("Portable Wondershot install: the game keeps its shader store in cache/shaders in this folder.\n")
+    elif portable is not None and os.path.isfile(marker):
+        os.remove(marker)
+
+
+def own_workspace_build(out):
+    """Whether the folder's game files were copied in and its game is the one its own build-workspace made: the Builder's two
+    portable choices, told by the folder when no Builder passes them. A workspace left from an earlier build does not match."""
+    try:
+        with open(os.path.join(out, "wondershot_version.txt"), encoding="utf-8") as f:
+            if "files=copy" not in f.read().splitlines():
+                return False
+    except (OSError, UnicodeError):
+        return False
+    for name, built in (("wonder.exe", "wonder.exe"), ("wonder", "longshot")):
+        game, own = os.path.join(out, name), os.path.join(out, "build-workspace", "sa", "build", built)
+        if os.path.isfile(game) and os.path.isfile(own):
+            # (the time too: another workspace's game of the same bytes was linked at another time; shutil.copy2 keeps it)
+            return int(os.stat(game).st_mtime) == int(os.stat(own).st_mtime) and filecmp.cmp(game, own, shallow=False)
+    return False
+
+
+def build(game, out, work, tools, jobs, update=None, files="link", portable=None):
     t0 = time.time()
     GAME_PATH[0] = game
     if update:
@@ -794,6 +826,7 @@ def build(game, out, work, tools, jobs, update=None, files="link"):
         stage("layer", "Putting the Switch 2 Edition's files over your romfs")
         layer_romfs(os.path.join(out, "romfs"), romfs, dlc, link=files != "copy")
     assemble(out, work, tools, dlc, romfs, exefs, files, layered)
+    mark_portable(out, portable)   # (before the HDR run, the game's first start)
     make_wide_ui(out)
     make_hdr(out, tools)
     if prepare_title is None:
@@ -1213,7 +1246,7 @@ def dump_hdr_programs(out, dumps):
 
 def make_wide_ui(out):
     """wide_ui/ for 21:9 and 32:9 screens, from the folder's own layouts; a failure leaves the 16:9 UI in the middle"""
-    r = subprocess.run(PY + [os.path.join(HERE, "wonder_wide_ui.py"), "--game", out], cwd=ROOT, capture_output=True,
+    r = subprocess.run(PY + [os.path.join(HERE, "wonder_wide_ui.py"), "--game", out, "--marked"], cwd=ROOT, capture_output=True,
                        text=True, encoding="utf-8", errors="replace",
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     for line in r.stdout.splitlines():
@@ -1339,6 +1372,8 @@ def main():
     ap.add_argument("--update-builder")
     ap.add_argument("--game-files", choices=("link", "copy"), default="link",
                     help="link: the game folder reads the dump where it is; copy: romfs and dlc are copied into the folder")
+    ap.add_argument("--portable", action=argparse.BooleanOptionalAction,
+                    help="keep the game's shader store in the game folder (--no-portable: the user's; neither: unchanged)")
     ap.add_argument("--hdr-only", action="store_true", help="only make shader_overrides/hdr for the --out folder (built already)")
     ap.add_argument("--update-to")
     ap.add_argument("--update-url")
@@ -1392,7 +1427,7 @@ def main():
         fail("--out is missing.")
     jobs = a.jobs or max(1, (os.cpu_count() or 4) - 1)
     update = (a.update_to, a.update_url) if a.update_to and a.update_url else None
-    build(game, os.path.abspath(a.out), os.path.abspath(work), os.path.abspath(tools), jobs, update, a.game_files)
+    build(game, os.path.abspath(a.out), os.path.abspath(work), os.path.abspath(tools), jobs, update, a.game_files, a.portable)
     return 0
 
 

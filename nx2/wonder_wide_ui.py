@@ -427,10 +427,26 @@ def generate(romfs, out, say=print):
     return missing
 
 
+def mark_for_older_builder(game):
+    """A release before the portable marker, updating itself, runs the new sources' build steps from its old make_wonder.py,
+    which marks nothing: this step, run before the game's first start, does. This release's make_wonder.py passes --marked."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import make_wonder
+        if make_wonder.own_workspace_build(game):
+            make_wonder.mark_portable(game, True)
+            print("portable install: the shader store is kept in this folder")
+    except OSError as error:
+        print("the folder could not be marked portable (%s): build again to retry" % error)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--game", required=True, help="the game folder (it holds romfs)")
+    parser.add_argument("--marked", action="store_true", help="the build chose the folder's portable marker itself")
     args = parser.parse_args(argv)
+    if not args.marked:
+        mark_for_older_builder(args.game)
     missing = generate(os.path.join(args.game, "romfs"), os.path.join(args.game, "wide_ui"))
     if missing:
         print("panes not found (left as they are):", ", ".join(missing))

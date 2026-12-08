@@ -7,6 +7,8 @@
 //
 // Where: %LOCALAPPDATA%\Longshot\shaders\ (Windows), $XDG_CACHE_HOME/longshot/shaders/ else ~/.cache/longshot/shaders/
 // (Linux); LONGSHOT_SHADER_STORE names another folder, or 0 for none (each record keeps its SPIR-V, as before the store).
+// A portable Wondershot install (wondershot_portable.txt beside the executable, nx2/make_wonder.py) has its own, in
+// cache/shaders of that folder: found from the executable's place at each start, so the folder can be moved.
 //
 //   spirv.pack  a 16-byte head ('LSPK', version, the store's id), then blobs: [hash a u64][hash b u64][words u64][words]
 //   spirv.idx   a 16-byte head ('LSPI', version, the same id), then 32 bytes a blob: [hash a][hash b][at i64][words u64]
@@ -89,9 +91,40 @@ inline Hash hash_words(const uint32_t* w, size_t n) {
     return {a, b};
 }
 
-/// The store's folder: LONGSHOT_SHADER_STORE (0: none), else the player's local cache folder. "" for none
+/// A portable install's marker, beside the executable
+constexpr const char* kPortableMarker = "wondershot_portable.txt";
+
+/// A portable install's store, cache/shaders in the running executable's folder (never the working directory); "" when that
+/// folder has no marker
+inline std::string portable_dir() {
+    std::string exe(32768, '\0');
+#ifdef _WIN32
+    const DWORD n = GetModuleFileNameA(nullptr, exe.data(), (DWORD)exe.size());
+    if (!n || n >= exe.size()) return {};
+    constexpr char sep = '\\';
+#else
+    const ssize_t n = readlink("/proc/self/exe", exe.data(), exe.size());
+    if (n <= 0 || (size_t)n >= exe.size()) return {};
+    constexpr char sep = '/';
+#endif
+    exe.resize((size_t)n);
+    const std::string folder = exe.substr(0, exe.find_last_of("\\/") + 1);
+    std::error_code ec;
+    if (folder.empty() || !std::filesystem::is_regular_file(std::filesystem::path(folder + kPortableMarker), ec)) return {};
+    return folder + "cache" + sep + "shaders";
+}
+
+/// What chose default_dir(), for the log
+inline const char* dir_source() {
+    if (const char* s = std::getenv("LONGSHOT_SHADER_STORE"); s && *s) return "LONGSHOT_SHADER_STORE";
+    return portable_dir().empty() ? "the user's cache folder" : "portable install";
+}
+
+/// The store's folder: LONGSHOT_SHADER_STORE (0: none), else a portable install's own, else the player's local cache
+/// folder. "" for none. A portable store that cannot be written is not replaced by the player's
 inline std::string default_dir() {
     if (const char* s = std::getenv("LONGSHOT_SHADER_STORE"); s && *s) return std::strcmp(s, "0") == 0 ? std::string() : std::string(s);
+    if (std::string own = portable_dir(); !own.empty()) return own;
 #ifdef _WIN32
     if (const char* l = std::getenv("LOCALAPPDATA"); l && *l) return std::string(l) + "\\Longshot\\shaders";
     return {};
