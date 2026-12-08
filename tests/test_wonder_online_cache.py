@@ -77,6 +77,17 @@ class CacheTests(unittest.TestCase):
             cache.write_text('# interrupted cache\n', encoding='utf-8')
             self.assertEqual(online.cmake_source_args(build, source), ['--fresh'])
 
+    def test_a_moved_build_folder_is_configured_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build, source = Path(directory) / 'moved game' / 'online', Path(directory) / 'host'
+            build.mkdir(parents=True)
+            lines = ['CMAKE_HOME_DIRECTORY:INTERNAL=' + str(source), 'CMAKE_CACHEFILE_DIR:INTERNAL=' + str(build)]
+            (build / 'CMakeCache.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            self.assertEqual(online.cmake_source_args(build, source), [])
+            lines[1] = 'CMAKE_CACHEFILE_DIR:INTERNAL=' + str(Path(directory) / 'old game' / 'online')
+            (build / 'CMakeCache.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            self.assertEqual(online.cmake_source_args(build, source), ['--fresh'])
+
     @unittest.skipUnless(os.environ.get('WONDER_TEST_CMAKE'), 'set WONDER_TEST_CMAKE for the real configure test')
     def test_real_source_move(self):
         with tempfile.TemporaryDirectory() as directory:

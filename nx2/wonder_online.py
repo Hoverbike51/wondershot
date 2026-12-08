@@ -88,14 +88,22 @@ def compiler_ids_known(build):
 
 
 def cmake_source_args(build, source, check_compiler=False):
-    """CMake records an absolute source root; a moved Builder must reconfigure it."""
+    """CMake records an absolute source root and its own folder; a moved Builder or a moved game folder (its build
+    workspace with it) must reconfigure."""
     cache = Path(build) / 'CMakeCache.txt'
     if not cache.is_file():
         return []
-    prefix = 'CMAKE_HOME_DIRECTORY:INTERNAL='
-    previous = next((line[len(prefix):] for line in cache.read_text(encoding='utf-8', errors='replace').splitlines()
-                     if line.startswith(prefix)), '')
-    same = previous and os.path.normcase(os.path.realpath(previous)) == os.path.normcase(os.path.realpath(source))
+    lines = cache.read_text(encoding='utf-8', errors='replace').splitlines()
+
+    def recorded(key):
+        prefix = key + ':INTERNAL='
+        return next((line[len(prefix):] for line in lines if line.startswith(prefix)), '')
+
+    def here(previous, now):
+        return os.path.normcase(os.path.realpath(previous)) == os.path.normcase(os.path.realpath(now))
+
+    previous, folder = recorded('CMAKE_HOME_DIRECTORY'), recorded('CMAKE_CACHEFILE_DIR')
+    same = previous and here(previous, source) and (not folder or here(folder, build))
     return [] if same and (not check_compiler or compiler_ids_known(build)) else ['--fresh']
 
 
