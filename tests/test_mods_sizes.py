@@ -182,6 +182,7 @@ def main():
 #include "zstd.h"
 #include "restbl.h"
 #include "mods_list.h"
+#include "romfs.h"
 static DWORD last_error;
 static char game_root[1024];
 const char *hos_options_file(void) { return ""; }   /* (host/options_path.c: no settings file, so mods.json is the game folder's) */
@@ -200,7 +201,8 @@ int hos_texts_romfs(const char *key, const char *mod, char *out, size_t cap) { (
         exe = tmp / "fixture"
         subprocess.run([a.cc, "-std=gnu11", "-O1", "-I", str(ROOT / "host/posix"), "-I", str(ROOT / "host"), "-I", str(ZSTD),
                         "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_MULTITHREAD=0", "-Wno-unused-function",
-                        str(src), str(ROOT / "host/restbl.c"), str(ROOT / "host/mods_list.c")] + [str(ZSTD / f) for f in ZSTD_FILES] +
+                        str(src), str(ROOT / "host/restbl.c"), str(ROOT / "host/mods_list.c"),
+                        str(ROOT / "tests/romfs_none.c")] + [str(ZSTD / f) for f in ZSTD_FILES] +
                        ["-o", str(exe)],
                        check=True)
 

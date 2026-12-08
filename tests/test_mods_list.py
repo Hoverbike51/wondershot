@@ -225,7 +225,8 @@ def build(cc, tmp):
     objs = []
     for name, c, strict in (("mods_list", host / "mods_list.c", True), ("mods", src / "mods.c", False),
                             ("options_path", host / "options_path.c", True), ("restbl", host / "restbl.c", False),
-                            ("main", tmp / "main.c", True)):
+                            ("main", tmp / "main.c", True),
+                            ("romfs_none", ROOT / "tests" / "romfs_none.c", True)):
         obj = tmp / (name + ".o")
         subprocess.run([cc, *inc, *(["-Wall", "-Wextra", "-Werror"] if strict else ["-w"]), "-c", str(c), "-o", str(obj)], check=True)
         objs.append(str(obj))
