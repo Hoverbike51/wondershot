@@ -5301,6 +5301,8 @@ void texture_frame(uint64_t completed) {
     completed_value = completed;
     texture_complete_writes(completed);
     frame_no++;
+    drawn_writeback_frame();
+    reuse_retire_frame();
     if (frame_no % 30 == 0 && wonder_window_live()) {
         // (private live-size spike) The scene arena's working set: the union of the byte ranges of its textures (a virtual
         // pool's, GPU addresses from 1 TB) used in this present or the one before. Its most at each window size is logged when
@@ -5344,8 +5346,6 @@ void texture_frame(uint64_t completed) {
             logf("%s", line);
         }
     }
-    drawn_writeback_frame();
-    reuse_retire_frame();
     {   // (staging arenas the GPU is done with, beyond 256 MB of them, and any over 64 MB: freed. A scene change stages
         // hundreds of MB to over a GB (the course maps, the terrain's ASTC arrays), and that host memory was kept)
         // (longshot: 128 where the driver allows 6.5 GB or less, device_policy.h staging_keep. On one with resizable BAR the arenas are VRAM: VMA puts a host-visible buffer the GPU

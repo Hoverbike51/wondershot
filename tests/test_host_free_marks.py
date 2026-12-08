@@ -74,6 +74,7 @@ int64_t hos_now_ns(void);
 int hos_vcore_away(void);
 void hos_vcore_back(void);
 #define HOS_TRACE_CALL(name) ((void)0)
+static inline int hos_tier_probe_phase(void) { return -1; }   /* (no probe) */
 '''
 
 # What both fixtures share: the window, the marks as HOS_WRITTEN made them, and what the checks ask of a range.
@@ -219,6 +220,7 @@ SVC_FIXTURE = r'''
 typedef size_t SIZE_T;
 #define MEM_DECOMMIT 0x4000
 #define R_OK 0
+void hos_log(const char *fmt, ...) { (void)fmt; }
 static int decommits, page_change_active, block_page_change;
 static int hos_output_page_change_begin(uint64_t a, uint64_t n) {
     (void)a, (void)n;

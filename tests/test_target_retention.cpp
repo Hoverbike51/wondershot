@@ -41,6 +41,7 @@ std::unordered_multimap<uint64_t, Texture*> by_gpu;
 std::map<uint64_t, std::pair<uint64_t, uint32_t>> gpu_owned;
 std::unordered_map<uint64_t, uint64_t> written_since_release;   // (guest address -> how many bytes of its storage the CPU has written)
 bool flushable(const Texture& t) { return t.flush_ok; }
+bool wonder_window_live() { return false; }   // (the fixed aspect choices)
 /// (what the CPU wrote of [guest, guest + size) after generation gen: the first `n` bytes of it, as one run, for the textures the run says)
 void memory_written_runs(uint64_t guest, uint64_t size, uint32_t gen, Ranges& out) {
     (void)size, (void)gen;

@@ -135,6 +135,8 @@ enum MenuTab { TAB_CONTROLS };
 struct Options { int output_res = 0, vsync = 0, resolution = 0, fps_cap = 0, upscale = 0, dlss = 0, dlss_pre_bloom = 0, handheld = 0, ultrawide = 0, stick_dead_zone = 0, game_lang = 0, audio_output = 0, vibration = 0, rumble = 0; } opts;   // (renamed rows and the Vibration rows retain their keys by value)
 int monitor_pick; // Only needed by the extracted ini_key(); this fixture exercises stick thresholds.
 static int parse_output(const char* text) { return atoi(text); }   // (the Output row's own parse: not what this checks)
+static int aspect_window_value() { return -1; }
+constexpr int HOS_WONDER_WINDOW_ASPECT = 2;
 ''' + block(menu, "struct Row {") + ";\n" + block(menu, "const char* tx_stick_dead_zone(") + "\n" + \
         "Row rows[] = {" + row.group(0) + "};\n" + block(menu, "const char* ini_key(") + r'''
 static int parse(const char* text) {
