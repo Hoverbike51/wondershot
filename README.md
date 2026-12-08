@@ -13,6 +13,7 @@
 - **HDR** with in-game controls and **DualSense HD haptics** over USB.
 - **F1 / Insert or start and select** opens recomp settings in game.
 - **You can give each Yoshi a unique colour**, under Cheats in the Insert / F1 menu.
+- **Yoshi & Nabbit damage**, also available under cheats.
 
 ## Setup
 
