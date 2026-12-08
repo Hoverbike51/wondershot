@@ -120,9 +120,11 @@ class FontsAndLayout(unittest.TestCase):
         cls.fonts = script_fonts()
         cls.langs = [(code, unescape(name), {unescape(k): unescape(v) for k, v in tables[t]}) for code, name, t in langs
                      if t != "nullptr"]
-        src = (ROOT / "gpu" / "vk" / "vk_menu_i18n.cpp").read_text(encoding="utf-8")
-        block = re.search(r"kGameLangs\[\] = \{(.*?)\};", src, re.S).group(1)
-        cls.names = re.findall(r'\{"([\w-]+)", "([^"]*)"\}', block) + [(code, name) for code, name, _ in cls.langs]
+        src = (ROOT / "host" / "game_language.h").read_text(encoding="utf-8")
+        block = re.search(r"hos_game_langs\[\] = \{(.*?)\n\};", src, re.S).group(1)
+        games = re.findall(r'\{"([\w-]+)", "[\w-]+", "[^"]*", "([^"]*)", (?:0|"\w+")\}', block)
+        assert len(games) == 17, games
+        cls.names = games + [(code, name) for code, name, _ in cls.langs]
 
     def fonts_of(self, code):
         found, system = chain(code, self.fonts)

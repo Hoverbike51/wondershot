@@ -490,3 +490,18 @@
 [same zh-Hant]
 # words and button names this language writes as English does (read one by one)
 "Create"
+
+[same pt-PT]
+"Base %.0f"
+"Base %.0f, %s"
+"Dev"
+"Dispatches"
+"ExeFS: %s."
+"Menu"
+"Mods"
+"Normal"
+"Online"
+"Original"
+"Pipelines"
+"Ultra (16GB+)"
+"Volume"

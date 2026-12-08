@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include "vk_menu.h"
 #include "vk_paths.h"
 #include "../../host/hos_atomic_file.h"   // (language.txt is written whole or not at all)
+#include "../../host/game_language.h"      // (the game's languages, shared with the host)
 
 namespace mkwvk::i18n {
 
@@ -153,16 +155,6 @@ const Table& table(int lang) {
 }  // namespace
 
 namespace {
-struct GameLang {
-    const char* code;
-    const char* name;
-};
-constexpr GameLang kGameLangs[] = {
-    {"en-US", "English (US)"}, {"en-GB", "English (UK)"}, {"fr", "Français (France)"}, {"fr-CA", "Français (Canada)"},
-    {"de", "Deutsch"}, {"it", "Italiano"}, {"es", "Español (España)"}, {"es-419", "Español (Latinoamérica)"},
-    {"pt-BR", "Português (Brasil)"}, {"nl", "Nederlands"}, {"pl", "Polski"}, {"ru", "Русский"}, {"ja", "日本語"},
-    {"ko", "한국어"}, {"zh-Hans", "简体中文"}, {"zh-Hant", "繁體中文"}};
-constexpr int kGameLangCount = sizeof kGameLangs / sizeof kGameLangs[0];
 /// The names the Language rows showed with letters past Latin (a lead byte from U+0280 on: Cyrillic, Hangul, kana, Han), for
 /// names_shown_since: each seen once (by the tables' pointers, which live for the process), handed out once
 std::mutex shown_mu;
@@ -177,17 +169,12 @@ void shown(const char* code, const char* name) {
     shown_seen.push_back(name), shown_new.emplace_back(code, name);
 }
 bool same_code(const std::string& a, const char* b) {   // (as host/nn_applet.c: pt-br is pt-BR)
-    const size_t n = strlen(b);
-    if (a.size() != n) return false;
-    for (size_t i = 0; i < n; i++)
-        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return false;
-    return true;
+    return hos_game_lang_same(a.c_str(), b);
 }
-/// The game's own spelling of a code the game has, any case; "" for one it has not
+/// The game's own spelling of a code the game has, any case ("pt", the console's, is pt-PT); "" for one it has not
 std::string known_code(const std::string& code) {
-    for (const GameLang& g : kGameLangs)
-        if (same_code(code, g.code)) return g.code;
-    return "";
+    const int i = hos_game_lang_find(code.c_str());
+    return i < 0 ? "" : hos_game_langs[i].code;
 }
 std::string language_txt() {
     char exe[MAX_PATH];
@@ -233,21 +220,32 @@ std::string& game_language_saved() {
 }  // namespace
 
 const std::string& game_language() { return game_language_started(); }
-int game_lang_count() { return kGameLangCount; }
-const char* game_lang_code(int index) { return kGameLangs[std::clamp(index, 0, kGameLangCount - 1)].code; }
+int game_lang_count() { return HOS_GAME_LANG_COUNT; }
+const char* game_lang_code(int index) { return hos_game_langs[std::clamp(index, 0, HOS_GAME_LANG_COUNT - 1)].code; }
 const char* game_lang_name(int index) {
-    const GameLang& g = kGameLangs[std::clamp(index, 0, kGameLangCount - 1)];
-    shown(g.code, g.name);
-    return g.name;
+    const HosGameLang& g = hos_game_langs[std::clamp(index, 0, HOS_GAME_LANG_COUNT - 1)];
+    shown(g.code, g.native);
+    return g.native;
+}
+bool game_lang_installed(int index) {
+    // (looked once: the row's line asks every frame)
+    static const std::array<bool, HOS_GAME_LANG_COUNT> installed = [] {
+        char exe[MAX_PATH];
+        const DWORD n = game_module_path(exe, MAX_PATH);
+        std::string folder(exe, n < MAX_PATH ? n : 0);
+        folder.erase(folder.find_last_of("\\/") + 1);
+        std::array<bool, HOS_GAME_LANG_COUNT> out{};
+        for (int i = 0; i < HOS_GAME_LANG_COUNT; i++) out[i] = hos_game_lang_installed(i, (folder + "romfs").c_str());
+        return out;
+    }();
+    return installed[std::clamp(index, 0, HOS_GAME_LANG_COUNT - 1)];
 }
 std::vector<std::pair<std::string, std::string>> names_shown_since() {
     std::lock_guard<std::mutex> lock(shown_mu);
     return std::exchange(shown_new, {});
 }
 int game_lang_index() {
-    for (int i = 0; i < kGameLangCount; i++)
-        if (same_code(game_language_saved(), kGameLangs[i].code)) return i;
-    return 0;
+    return std::max(0, hos_game_lang_find(game_language_saved().c_str()));
 }
 bool set_game_language(int index) {
     const char* code = game_lang_code(index);

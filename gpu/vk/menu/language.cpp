@@ -11,6 +11,11 @@ namespace {
 /// The Game language row (opts.game_lang): language.txt's language, written once the row is left (game_lang_tick); the game
 /// reads it at its start
 const char* tx_game_lang(int v) { return i18n::game_lang_name(v); }
+/// Shown on a language whose files the game folder lacks (host/game_language.h)
+const char* hn_game_lang(int v, int variant) {
+    if (variant > 0 || i18n::game_lang_installed(v)) return nullptr;
+    return "This game folder has no files for this language, so the game starts in English. Rebuild with the Builder from a complete copy of the game.";
+}
 /// The Menu language row (opts.menu_lang): Auto, then each language by its own name (vk_menu_i18n.h)
 const char* tx_menu_lang(int v) {
     if (v <= 0) return "Auto (game's language)";
@@ -31,7 +36,8 @@ MENU_MODULE(language) {
               .lo = 0, .hi = i18n::game_lang_count() - 1,
               .restart = true,
               .preset_exempt = true,
-              .text = [](int v) { return std::string(tx_game_lang(v)); }}, menu::before("bug_report").order(400))
+              .text = [](int v) { return std::string(tx_game_lang(v)); },
+              .hint = hn_game_lang}, menu::before("bug_report").order(400))
         .row({.key = "menu_language",
               .label = "Menu language",
               .help = "The language of this menu.",

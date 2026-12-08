@@ -14,21 +14,17 @@
 #include <time.h>
 #include <windows.h>   /* (the exe's folder; the browser build: the Microsoft C runtime's time functions) */
 #include "hos_atomic_file.h"   /* (language.txt's first write is whole or not at all) */
+#include "game_language.h"   /* (the languages, shared with the Insert menu) */
 
 static int64_t boot_ns;
 
 /* ---- nn::oe ------------------------------------------------------------------------------------------------- */
 HLE(_ZN2nn2oe10InitializeEv) { if (!boot_ns) boot_ns = hos_now_ns(); }
 HLE(_ZN2nn2oe17FinishStartupLogoEv) { hos_log("oe: startup logo finished"); }
-/* GetDesiredLanguage() -> settings::LanguageCode (char[8]) by value: the language the game shows. HOS_LANGUAGE, or language.txt
-   beside the exe: its first line that is not blank or a comment. The file is written on the first start, with the choices: the 16
-   languages in romfs/Mals. After SkyboundTotk PR 16 by sardigital. */
-static const struct { const char *code, *name; } languages[] = {
-    {"en-US", "English (US)"},       {"en-GB", "English (UK)"},       {"fr", "French (France)"},     {"fr-CA", "French (Canada)"},
-    {"de", "German"},                {"it", "Italian"},               {"es", "Spanish (Spain)"},     {"es-419", "Spanish (Latin America)"},
-    {"pt-BR", "Portuguese (Brazil)"}, {"nl", "Dutch"},                {"pl", "Polish"},              {"ru", "Russian"},
-    {"ja", "Japanese"},              {"ko", "Korean"},                {"zh-Hans", "Chinese (Simplified)"}, {"zh-Hant", "Chinese (Traditional)"},
-};
+/* GetDesiredLanguage() -> settings::LanguageCode (char[8]) by value: the language the game shows and speaks. HOS_LANGUAGE, or
+   language.txt beside the exe: its first line that is not blank or a comment. The file is written on the first start, with the
+   choices (game_language.h). After SkyboundTotk PR 16 by sardigital. */
+extern const char *hos_romfs_dir;
 static const char *desired_language(void) {
     static char lang[8];
     if (lang[0]) return lang;
@@ -60,10 +56,7 @@ static const char *desired_language(void) {
                 char code[32];
                 snprintf(code, sizeof code, "%s", p);
                 code[strcspn(code, " \t\r\n")] = 0;
-                int known = 0;
-                for (size_t i = 0; i < sizeof languages / sizeof *languages; i++)
-                    if (!_stricmp(code, languages[i].code)) snprintf(code, sizeof code, "%s", languages[i].code), known = 1;
-                if (!known) continue;
+                if (hos_game_lang_find(code) < 0) continue;
                 snprintf(want, sizeof want, "%s", code);
                 from = "language.txt";
                 break;
@@ -72,18 +65,22 @@ static const char *desired_language(void) {
         } else {   /* (written whole or not at all: half a template has no language line) */
             char text[2048];
             size_t n = (size_t)snprintf(text, sizeof text, "# The game's language. Change the line below to one of the codes listed here, save, and start the game again.\n\nen-US\n\n");
-            for (size_t i = 0; i < sizeof languages / sizeof *languages && n < sizeof text; i++)
-                n += (size_t)snprintf(text + n, sizeof text - n, "# %-8s %s\n", languages[i].code, languages[i].name);
+            for (int i = 0; i < HOS_GAME_LANG_COUNT && n < sizeof text; i++)
+                n += (size_t)snprintf(text + n, sizeof text - n, "# %-8s %s\n", hos_game_langs[i].code, hos_game_langs[i].name);
             if (n < sizeof text) hos_atomic_write(path, text, n);
         }
     }
     want[strcspn(want, " \t\r\n")] = 0;
+    const int found = want[0] ? hos_game_lang_find(want) : -1;   /* (HOS_LANGUAGE=pt-br too, as language.txt) */
     snprintf(lang, sizeof lang, "en-US");
-    int found = 0;
-    for (size_t i = 0; want[0] && i < sizeof languages / sizeof *languages; i++)
-        if (!_stricmp(want, languages[i].code)) snprintf(lang, sizeof lang, "%s", languages[i].code), found = 1;   /* (HOS_LANGUAGE=pt-br too, as language.txt) */
-    if (want[0] && !found) hos_log("oe: language \"%s\" (%s) is not one the game has: English (US)", want, from);
-    else hos_log("oe: language %s (%s)", lang, from);
+    if (found >= 0 && !hos_game_lang_installed(found, hos_romfs_dir))   /* (told to the game, it would ask for files that are not there) */
+        hos_log("oe: language %s (%s): its texts and voices (%s) are not in the game folder's romfs: English (US)",
+                hos_game_langs[found].code, from, hos_game_langs[found].assets);
+    else {
+        if (found >= 0) snprintf(lang, sizeof lang, "%s", hos_game_langs[found].system);
+        if (want[0] && found < 0) hos_log("oe: language \"%s\" (%s) is not one the game has: English (US)", want, from);
+        else hos_log("oe: language %s (%s)", lang, from);
+    }
     return lang;
 }
 HLE(_ZN2nn2oe18GetDesiredLanguageEv) {

@@ -24,10 +24,12 @@ const char* lang_name(int index);
 /// menu's Auto follows it until the next start
 const std::string& game_language();
 
-/// The game's languages, as nx2/make_game.py LANGUAGES lists them (language.txt's codes), each by its own name
+/// The game's languages (host/game_language.h: language.txt's codes), each by its own name
 int game_lang_count();
 const char* game_lang_code(int index);
 const char* game_lang_name(int index);
+/// Whether the game folder has that language's texts and voices (a game started without them runs in English (US))
+bool game_lang_installed(int index);
 /// The index of language.txt's language as last saved (the game's next start; the one it runs in until a change), 0 (English
 /// (US)) when it is none of them
 int game_lang_index();

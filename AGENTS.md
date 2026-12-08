@@ -49,7 +49,7 @@ Things that cost time here:
   not a drawing bug. Read the log before the renderer.
 - Menu texts are translated by their exact English string (`gpu/vk/menu_i18n.h`): renaming a heading or label drops its
   translations.
-  A new or reworded menu text goes into all 13 tables (or, with its reason, into `scripts/menu_i18n_allow.txt`):
+  A new or reworded menu text goes into all 14 tables (or, with its reason, into `scripts/menu_i18n_allow.txt`):
   `python -I scripts/menu_i18n.py` says what is missing, and CI runs it.
 - A row hidden in `gpu/vk/menu_model.cpp` is never added, so its saved value stays at the default.
 - Do not trust a "feature available" log line to mean the feature runs. DLSS and frame generation are hooks on Ocarina of
