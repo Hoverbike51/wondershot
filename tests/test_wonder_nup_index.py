@@ -172,6 +172,24 @@ class DirectBuildTests(Folder):
         self.addCleanup(source.nup.f.close)
         return source
 
+    def test_switching_removes_only_the_build_s_own_copy(self):
+        path = self.tmp / "g.nup"
+        standard(path)
+        work = self.tmp / "work"
+        for name in ("build/" + wonder.EXE, "build/" + wonder.VK, "build/libSDL2-2.0.so.0", "image/image.bin"):
+            made = work / "sa" / name
+            made.parent.mkdir(parents=True, exist_ok=True)
+            made.write_bytes(b"built")
+        for stamp, kept in (("files=copy", False), ("files=link", True)):
+            out = self.tmp / stamp[6:]
+            for name in ("romfs", "dlc"):
+                (out / name).mkdir(parents=True)
+                (out / name / "a").write_bytes(b"1")
+            (out / "wondershot_version.txt").write_text(stamp + "\n", encoding="utf-8")
+            wonder.assemble(str(out), str(work), str(self.tmp), None, None, None, "direct", direct=self.source(path, out))
+            self.assertEqual([(out / name / "a").exists() for name in ("romfs", "dlc")], [kept, kept], stamp)
+            self.assertTrue((out / nup.ROMFS_INDEX).is_file())
+
     def test_only_the_executables_are_extracted(self):
         path = self.tmp / "g.nup"
         standard(path)
