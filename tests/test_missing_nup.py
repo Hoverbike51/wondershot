@@ -124,6 +124,10 @@ class MissingNupTests(unittest.TestCase):
     def test_existing_package_still_reuses_matching_cache(self):
         self.package = self.root / "existing cached game [1].nup"
         self.package.write_bytes(b"authored package sentinel")
+        for names, _ in make_game.ROMFS_NEEDED:   # (a cached romfs holds the files a game needs to start, or the build refuses it)
+            needed = self.out / "romfs" / names[0]
+            needed.parent.mkdir(parents=True, exist_ok=True)
+            needed.mkdir(exist_ok=True) if names[0] == "System/Resource" else needed.write_bytes(b"authored start file")
         stamp = "unpacked by this builder: %s %d\n" % (self.package.name, self.package.stat().st_size)
         (self.out / ".longshot_romfs").write_text(stamp, encoding="utf-8")
         self.before = self.files()

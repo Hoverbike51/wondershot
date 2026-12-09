@@ -14,6 +14,8 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+# (the AppImage's mount: usr/share/longshot is two folders below it. A checkout nearer the top of the disk has no such folder)
+APPDIR = ROOT.parents[min(2, len(ROOT.parents) - 1)]
 DEFAULT = Path.home() / "Games" / "Wondershot"
 sys.path.insert(0, str(ROOT / "nx2"))
 import make_wonder as builder
@@ -107,7 +109,7 @@ def update_now(have):
 
 def restart(image):
     env = dict(os.environ)
-    if not os.path.ismount(ROOT.parents[2]):
+    if not os.path.ismount(APPDIR):
         env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
     for key in ("APPDIR", "APPIMAGE", "ARGV0", "OWD", "WONDERSHOT_TOOLS", "LONGSHOT_TOOLS"):
         env.pop(key, None)

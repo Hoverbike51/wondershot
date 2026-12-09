@@ -219,7 +219,7 @@ class Builder(QWidget):
         self.relink_tried = None   # (the install folder whose own .nup was looked for inside it already: once each)
         self.process = None
         self.setWindowTitle("Wondershot Builder")
-        self.setWindowIcon(QIcon(str(launcher.ROOT.parents[2] / "wondershot.png")))
+        self.setWindowIcon(QIcon(str(launcher.APPDIR / "wondershot.png")))
         self.setObjectName("window")
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setStyleSheet(STYLE)
