@@ -41,9 +41,10 @@ ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
 
 # The yes/no fields, in DevicePolicy's order
-BOOLS = """fetch_bounds nan_bits gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer
+BOOLS = """bc_small_runs fetch_bounds nan_bits mesh_fallback_strict_fmul bc_copy_per_layer a2c_in_pipeline bc_array_no_cube gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer
 amd_retry_no_optimizer amd_cloth_no_optimizer fault_gate_serial task_mesh_fallback intel_compile_gate compute_builds_serial
 pcache_fetch_lock split_before_draw astc_on_cpu inline_deku_web_loads networks_left_out dma_buf_imports nv_checkpoints
+maxwell_bc4_pass_split
 allowance_at_count_rule
 mirrors ub_snapshot split_ub_flush native_float_add warp64 batch_submits mma_unroll_try global_table_loop occ_copy
 intel_side_by_side_auto fsr4_tune gpu_clock_peak readback_late_newest acquire_ahead pcache_small_pc small_vram_textures astc_bc_all
@@ -95,14 +96,14 @@ PCS = [
     dict(name="RTX 3090 (24 GB), NVIDIA's Linux driver, 24 threads",
          facts=(0x10DE, 0x2204, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "580.105.08", "NVIDIA GeForce RTX 3090", 0, 0,
                 24576, 24000, 32768, 24, 24, 12, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
-         on="acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
+         on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "room_in_blocks_rule rtx threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 3000, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
     # (an 8 GB card: every large ASTC texture as BC3, the squeeze damped, 12 blocks at the start and the 32 MB blocks)
     dict(name="RTX 4070 Laptop (8 GB), NVIDIA's Windows driver",
          facts=(0x10DE, 0x2860, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "581.57", "NVIDIA GeForce RTX 4070 Laptop GPU", 1, 0,
                 8188, 7400, 16200, 16, 16, 8, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
-         on="acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
+         on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "astc_bc_all room_in_blocks_rule squeeze_damped rtx threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 1, 85, 4, 4776, 2047, 616, 462, 925, -1, 256, 12, 32, 16, 97, 3, 6, 4, 8, 6, 4)),
     # (a 4 GB card. The rules that ask the vendor take NVK for NVIDIA's compiler: no invariant positions, no fetch bounds,
@@ -119,7 +120,7 @@ PCS = [
     dict(name="RX 6700 XT, AMD's Windows driver (RDNA 2 compiler)",
          facts=(0x1002, 0x73DF, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 " + AMD_OLD, "AMD Radeon RX 6700 XT", 1, 0,
                 12272, 11500, 32600, 12, 12, 6, 1, 1, 0, 0, 0, 1, 1, 64, 64, 0xFF),
-         on="acquire_ahead fetch_bounds networks_left_out nan_bits gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
+         on="bc_copy_per_layer bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_retry_no_optimizer amd_cloth_no_optimizer fault_gate_serial task_mesh_fallback allowance_at_count_rule "
             "mirrors split_ub_flush warp64 fsr4_tune room_in_blocks_rule threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 7158, 2048, 768, 512, 1437, -1, 256, 24, 64, 32, 97, 4, 4, 4, 6, 6, 3)),
@@ -129,7 +130,7 @@ PCS = [
     dict(name="RX 9070 XT, AMD's Windows driver (LLPC)",
          facts=(0x1002, 0x7550, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 (LLPC)", "AMD Radeon RX 9070 XT", 1, 0,
                 16304, 15300, 32600, 16, 16, 8, 1, 1, 1, 1, 0, 1, 1, 64, 64, 0xFF),
-         on="acquire_ahead fetch_bounds networks_left_out gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
+         on="bc_small_runs bc_copy_per_layer acquire_ahead fetch_bounds networks_left_out gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
             "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
@@ -137,7 +138,7 @@ PCS = [
     dict(name="Radeon AI PRO R9700, AMD's Windows driver (LLPC)",
          facts=(0x1002, 0x7551, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "26.10.1 (LLPC)", "AMD Radeon AI PRO R9700", 1, 0,
                 16304, 15300, 32600, 16, 16, 8, 1, 1, 1, 1, 0, 1, 1, 64, 64, 0xFF),
-         on="acquire_ahead fetch_bounds networks_left_out gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
+         on="bc_small_runs bc_copy_per_layer acquire_ahead fetch_bounds networks_left_out gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer amd_cloth_no_optimizer "
             "fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
             "threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
@@ -154,17 +155,25 @@ PCS = [
     dict(name="RX 6800 XT, RADV",
          facts=(0x1002, 0x73BF, "MESA_RADV", 0, "DISCRETE_GPU", "Mesa 26.2.5", "AMD Radeon RX 6800 XT (RADV NAVI21)", 0, 0,
                 16368, 16000, 32000, 16, 16, 8, 1, 1, 1, 0, 0, 1, 1, 64, 64, 0xFF),
-         on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
+         on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
             "split_ub_flush warp64 batch_submits mma_unroll_try fsr4_tune room_in_blocks_rule "
             "threaded_auto_render threaded_auto_recorder",
          num=(0, 2, 0, 1, 85, 4, 11000, 3072, 768, 512, 2000, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
+    # (RDNA 4 on RADV: no batched submits, the gaps between held submits let its clock drop)
+    dict(name="RX 9070 XT, RADV",
+         facts=(0x1002, 0x7550, "MESA_RADV", 0, "DISCRETE_GPU", "Mesa 26.2.6", "AMD Radeon RX 9070 XT (RADV GFX1201)", 0, 0,
+                16304, 15300, 32600, 16, 16, 8, 1, 1, 1, 0, 0, 1, 1, 64, 64, 0xFF),
+         on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
+            "split_ub_flush warp64 mma_unroll_try fsr4_tune room_in_blocks_rule rdna4 "
+            "threaded_auto_render threaded_auto_recorder",
+         num=(0, 2, 0, 1, 85, 4, 11000, 3072, 768, 512, 1912, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
     # (GCN: no batched submits, the phi limit. Its heap is 8192 MB exactly: the small blocks (<= 8 GB) and the large
     # card's 15% of blocks at the start (< 8 GB is the other branch), the two comparators the study names.
     # Corrected: fault_gate_serial is off on RADV)
     dict(name="RX 580 (8 GB), RADV on GCN",
          facts=(0x1002, 0x67DF, "MESA_RADV", 0, "DISCRETE_GPU", "Mesa 26.2.5", "AMD Radeon RX 580 Series (RADV POLARIS10)", 0, 0,
                 8192, 8000, 16000, 8, 8, 4, 0, 1, 1, 0, 0, 0, 1, 64, 64, 0),
-         on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
+         on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
             "split_ub_flush warp64 mma_unroll_try fsr4_tune astc_bc_all room_in_blocks_rule squeeze_damped "
             "threaded_auto_render drop_modules_small_ram",
          num=(0, 2, 50000, 1, 85, 4, 4778, 2048, 666, 500, 1000, -1, 256, 24, 32, 16, 97, 1, 2, 2, 4, 4, 2)),
@@ -175,7 +184,7 @@ PCS = [
     dict(name="RX Vega 64 (8 GB), RADV on GFX9",
          facts=(0x1002, 0x687F, "MESA_RADV", 0, "DISCRETE_GPU", "Mesa 26.2.5", "AMD Radeon RX Vega (RADV VEGA10)", 0, 0,
                 8176, 7900, 16000, 8, 8, 8, 0, 1, 1, 0, 0, 1, 1, 64, 64, 0),
-         on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors split_ub_flush "
+         on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors split_ub_flush "
             "warp64 batch_submits mma_unroll_try fsr4_tune astc_bc_all room_in_blocks_rule squeeze_damped "
             "threaded_auto_render threaded_auto_recorder drop_modules_small_ram",
          num=(0, 2, 0, 1, 85, 4, 4769, 2044, 658, 493, 987, -1, 256, 12, 32, 16, 97, 1, 2, 2, 4, 4, 2)),
@@ -186,7 +195,7 @@ PCS = [
     dict(name="Steam Deck (LCD), RADV",
          facts=(0x1002, 0x163F, "MESA_RADV", 0, "INTEGRATED_GPU", "Mesa 25.1.0", "AMD Custom GPU 0405 (RADV VANGOGH)", 0, 1,
                 7168, 6800, 14800, 8, 8, 4, 1, 1, 1, 0, 0, 1, 1, 64, 64, 0xFF),
-         on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule "
+         on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule "
             "split_ub_flush warp64 batch_submits mma_unroll_try fsr4_tune gpu_clock_peak readback_late_newest small_vram_textures astc_bc_all "
             "squeeze_damped linux_hold_caps_budget threaded_auto_render drop_modules_small_ram",
          num=(0, 2, 0, 1, 85, 16, 2560, 1792, 566, 425, 512, -1, 256, 0, 32, 16, 90, 1, 2, 2, 4, 4, 2)),
@@ -217,7 +226,7 @@ PCS = [
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant compute_builds_serial pcache_fetch_lock split_before_draw "
             "allowance_at_count_rule mirrors ub_snapshot split_ub_flush native_float_add occ_copy intel_side_by_side_auto "
             "room_in_blocks_rule threaded_auto_render threaded_auto_recorder",
-         num=(64, 0, 0, 2, 0, 4, 7126, 2048, 768, 512, 1450, -1, 256, 24, 64, 32, 97, 4, 6, 4, 8, 6, 4)),
+         num=(0, 0, 0, 2, 0, 4, 7126, 2048, 768, 512, 1450, -1, 256, 24, 64, 32, 97, 4, 6, 4, 8, 6, 4)),
     # (an Arc A card: the gate, and the loop for float adds, which the study doubts on Intel's Windows driver)
     dict(name="Arc A750, Intel's Windows driver 101.9175",
          facts=(0x8086, 0x56A1, "INTEL_PROPRIETARY_WINDOWS", INTEL | 9175, "DISCRETE_GPU", "101.9175", "Intel(R) Arc(TM) A750 Graphics",
@@ -252,21 +261,21 @@ PCS = [
     dict(name="RTX 3060 Laptop (6 GB), NVIDIA's Windows driver",
          facts=(0x10DE, 0x2520, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "581.57", "NVIDIA GeForce RTX 3060 Laptop GPU", 1, 0,
                 6144, 5700, 16200, 16, 16, 8, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
-         on="acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
+         on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "astc_bc_all room_in_blocks_rule squeeze_damped dlss_cnn rtx "
             "threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 1, 85, 4, 3584, 1700, 475, 356, 712, 32, 128, 12, 32, 16, 97, 2, 6, 4, 8, 6, 4)),
     dict(name="RTX 4090 (24 GB), NVIDIA's Windows driver",
          facts=(0x10DE, 0x2684, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "581.57", "NVIDIA GeForce RTX 4090", 1, 0,
                 24564, 23500, 65000, 32, 32, 16, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
-         on="acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
+         on="bc_small_runs acquire_ahead inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "room_in_blocks_rule rtx threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 512, 2937, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4)),
     # (no mesh shaders: Minimum, and no task + mesh fallback to choose)
     dict(name="RX 5700 (8 GB), AMD's Windows driver (RDNA 1 compiler)",
          facts=(0x1002, 0x731F, "AMD_PROPRIETARY", 0x800161, "DISCRETE_GPU", "25.9.1 " + AMD_OLD, "AMD Radeon RX 5700", 1, 0,
                 8176, 7378, 16300, 12, 12, 6, 0, 1, 0, 0, 0, 1, 1, 64, 64, 0x20),
-         on="acquire_ahead fetch_bounds networks_left_out nan_bits gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
+         on="bc_small_runs bc_copy_per_layer acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule mirrors split_ub_flush warp64 fsr4_tune "
             "astc_bc_all room_in_blocks_rule squeeze_damped threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 2, 0, 4, 4769, 2044, 614, 461, 922, -1, 256, 12, 32, 16, 97, 1, 4, 4, 6, 6, 3)),
@@ -276,17 +285,25 @@ PCS = [
     dict(name="Ryzen 9 7900X's graphics (32 GB), AMD's Windows driver, on 8 of 24 threads",
          facts=(0x1002, 0x164E, "AMD_PROPRIETARY", 0x800161, "INTEGRATED_GPU", "26.10.1 " + AMD_OLD, "AMD Radeon(TM) Graphics", 1, 0,
                 16300, 10232, 32600, 24, 8, 4, 1, 1, 0, 0, 0, 1, 1, 64, 64, 0xFF),
-         on="acquire_ahead fetch_bounds networks_left_out nan_bits gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
+         on="bc_copy_per_layer bc_small_runs acquire_ahead fetch_bounds networks_left_out nan_bits mesh_fallback_strict_fmul gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
             "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush warp64 fsr4_tune "
             "astc_bc_all threaded_auto_render",
          num=(0, 0, 0, 2, 0, 16, 4096, 3072, 768, 512, 512, -1, 256, 0, 64, 32, 90, 1, 6, 4, 8, 6, 4)),
+    # (Krackan Point gfx1152: native mesh and native float atomics from 0x8001a0 on Windows)
+    dict(name="Radeon 860M (0x1002:0x1114), AMD's Windows driver 26.10.1 (LLPC)",
+         facts=(0x1002, 0x1114, "AMD_PROPRIETARY", 0x8001a0, "INTEGRATED_GPU", "26.10.1 (LLPC)", "AMD Radeon(TM) 860M Graphics", 1, 0,
+                6144, 12288, 26283, 16, 16, 8, 1, 1, 1, 1, 0, 1, 1, 64, 64, 0xF0),
+         on="bc_small_runs bc_copy_per_layer acquire_ahead fetch_bounds networks_left_out gather_offset frag_shuffle_fallback position_invariant mesh_no_optimizer "
+            "amd_cloth_no_optimizer fault_gate_serial allowance_at_count_rule split_ub_flush native_float_add warp64 fsr4_tune "
+            "astc_bc_all dlss_cnn threaded_auto_render threaded_auto_recorder",
+         num=(0, 0, 0, 2, 0, 16, 4096, 1700, 768, 512, 512, -1, 256, 0, 32, 16, 90, 1, 6, 4, 8, 6, 4)),
 ]
 
 # The switches (device_policy_env). The fields a switch can set, in the Sw enum's order (its bit in set_by_switch), and what
 # else the cases look at: the import chunk (which follows the mirrors) and the texture budget (which follows astc_on_cpu)
 SW = ["astc_on_cpu", "batch_submits", "compute_builds_serial", "pcache_fetch_lock", "split_before_draw", "ub_snapshot",
       "split_ub_flush", "occ_copy", "mirrors", "fsr4_tune", "position_invariant", "equal_depth_bias", "cap_spare_max",
-      "staging_keep", "workers", "acquire_ahead"]
+      "staging_keep", "workers", "acquire_ahead", "mesh_fallback_strict_fmul", "a2c_in_pipeline", "bc_copy_per_layer"]
 ENV_FIELDS = SW + ["import_chunk_mb", "texture_budget"]
 NVIDIA, RADV, B580, UHD, AMD_WIN, RAPHAEL, SMALL = (
     "RTX 3090 (24 GB), NVIDIA's Linux driver, 24 threads", "RX 6800 XT, RADV", "Arc B580, Intel's Windows driver 101.9154",
@@ -308,6 +325,10 @@ ENV = [
     (RADV, {"RX_VK_BATCH": ""}, {}, [], []),                                           # (was off: empty is the default now)
     (NVIDIA, {"RX_VK_COMPUTE_SERIAL": "true"}, {"compute_builds_serial": 1}, ["compute_builds_serial"], []),   # (was off: not a 1)
     (NVIDIA, {"RX_VK_COMPUTE_SERIAL": "2"}, {"compute_builds_serial": 1}, ["compute_builds_serial"], []),      # (was off)
+    (AMD_WIN, {"RX_VK_MESH_STRICT_FMUL": "0"}, {"mesh_fallback_strict_fmul": 0}, ["mesh_fallback_strict_fmul"], []),
+    (NVIDIA, {"RX_VK_MESH_STRICT_FMUL": "1"}, {"mesh_fallback_strict_fmul": 1}, ["mesh_fallback_strict_fmul"], []),
+    (AMD_WIN, {"RX_VK_A2C_IN_PIPELINE": "1"}, {"a2c_in_pipeline": 1}, ["a2c_in_pipeline"], []),
+    (NVIDIA, {"RX_VK_A2C_IN_PIPELINE": "0"}, {"a2c_in_pipeline": 0}, ["a2c_in_pipeline"], []),
     (UHD, {"RX_VK_COMPUTE_SERIAL": "0"}, {"compute_builds_serial": 0}, ["compute_builds_serial"], []),
     (UHD, {"RX_VK_COMPUTE_SERIAL": "off"}, {"compute_builds_serial": 0}, ["compute_builds_serial"], []),
     (UHD, {"RX_VK_COMPUTE_SERIAL": ""}, {}, [], []),                                   # (was off)
@@ -384,6 +405,10 @@ ENV = [
 # The rules at their edges: the fixture's expression, and its value (sizes in whole MB; -1: no limit)
 MB = "* policy_rule::kMB"
 RULES = [
+    ("([](const auto& f) { const auto p = device_policy(f); if constexpr (requires { p.maxwell_bc4_pass_split; }) return (long long)p.maxwell_bc4_pass_split; else return 0LL; }([] { DeviceFacts f{}; f.vendor_id = 0x10DE; f.device_id = 0x13b0; f.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; return f; }()))", 1),
+    ("([](const auto& f) { const auto p = device_policy(f); if constexpr (requires { p.maxwell_bc4_pass_split; }) return (long long)p.maxwell_bc4_pass_split; else return 0LL; }([] { DeviceFacts f{}; f.vendor_id = 0x10DE; f.device_id = 0x13b0; f.driver_id = VK_DRIVER_ID_MESA_NVK; return f; }()))", 0),
+    ("(long long)[] { DeviceFacts f{}; f.device_id = 0x13b0; f.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; f.windows = true; return device_policy(f).maxwell_bc4_pass_split; }()", 0),
+    ("(long long)[] { DeviceFacts f{}; f.device_id = 0x13b1; f.driver_id = VK_DRIVER_ID_NVIDIA_PROPRIETARY; return device_policy(f).maxwell_bc4_pass_split; }()", 0),
     ("mbs(policy_rule::cap_spare_max(0))", -1),                       # (allowance not known: no limit)
     ("mbs(policy_rule::cap_spare_max(6656 %s))" % MB, 32),
     ("mbs(policy_rule::cap_spare_max(6656 %s + 1))" % MB, -1),
@@ -431,25 +456,57 @@ RULES = [
     ("(long long)policy_rule::program_workers_in_play(24, 24)", 4),
     ("(long long)policy_rule::program_workers_in_play(4, 4)", 2),
     # (the float add's list: NVIDIA's driver; Intel's Windows driver by family, from the driver that was run)
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_NVIDIA_PROPRIETARY, 0x2204, 0)", 1),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_MESA_NVK, 0x2204, 0)", 0),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x7D55, 101u << 14 | 9175u)", 1),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x7D55, 101u << 14 | 9174u)", 0),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xE20B, 101u << 14 | 9153u)", 0),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xB080, 101u << 14 | 9150u)", 1),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xB080, 101u << 14 | 9149u)", 0),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x56A1, 101u << 14 | 9999u)", 0),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, 0x7D55, 0xFFFFFFFFu)", 0),
-    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_AMD_PROPRIETARY, 0x7550, 0xFFFFFFFFu)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_NVIDIA_PROPRIETARY, 0x2204, 0, false)", 1),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_MESA_NVK, 0x2204, 0, false)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x7D55, 101u << 14 | 9175u, true)", 1),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x7D55, 101u << 14 | 9174u, true)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xE20B, 101u << 14 | 9153u, true)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xB080, 101u << 14 | 9150u, true)", 1),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xB080, 101u << 14 | 9149u, true)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x64A0, 101u << 14 | 8991u, true)", 1),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x64A0, 101u << 14 | 8990u, true)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0x56A1, 101u << 14 | 9999u, true)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, 0x7D55, 0xFFFFFFFFu, false)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_AMD_PROPRIETARY, 0x1114, 0x8001a0u, true)", 1),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_AMD_PROPRIETARY, 0x1114, 0x8001a0u, false)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_AMD_PROPRIETARY, 0x1114, 0x80019fu, true)", 0),
+    ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_AMD_PROPRIETARY, 0x7550, 0xFFFFFFFFu, true)", 0),
+    ("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_id = 0x1114; f.driver_version = 0x8001a0; f.float32_atomic_add = true; f.windows = false; return device_policy(f).native_float_add; }()", 0),
+    ("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_id = 0x1114; f.driver_version = 0x8001a0; f.float32_atomic_add = true; f.windows = true; return device_policy(f).native_float_add; }()", 1),
+    # (DeviceFacts::arch() / amd_win() end-to-end, including AMD proprietary Windows GCN without radv_gcn)
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x67B0; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.amd_win() && !f.radv_gcn() && f.arch() == GpuArch::AmdGcn; }()", 1),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x73DF; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.amd_win() && f.rdna2() && !f.rdna3() && !f.rdna4(); }()", 1),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x73DF; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = false; return f.amd_win(); }()", 0),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x731F; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.rdna1(); }()", 1),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x1114; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.rdna3(); }()", 1),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x130F; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.storage_io16 = false; return f.radv_gcn() && f.arch() == GpuArch::AmdGcn; }()", 1),
 ]
 
 FIXTURE = r"""
 #include <cstdio>
 #include <cstring>
+#include <atomic>
 #include <map>
 #include <string>
 #include "device_policy.h"
 using namespace mkwvk;
+namespace draw_fixture {
+struct { DevicePolicy policy; } dev;
+struct Program { uint64_t key; };
+bool open;
+std::string events;
+void logf(const char*, ...) {}
+void end_pass(int) { if (open) { events += 'E'; open = false; } }
+void draw(bool enabled, uint64_t key) {
+    dev.policy.maxwell_bc4_pass_split = enabled;
+    Program program{key};
+    Program* cp = &program;
+    int cmd = 0;
+@@DRAW_HOOK@@
+    if (!open) { events += 'B'; open = true; }
+    events += 'D';
+}
+}
 struct D {
     const char* name;
     uint32_t vendor, device;
@@ -502,14 +559,21 @@ static void env_case(int i, const D& d) {
     device_policy_env(p, f, get);
     std::printf("ENV %d astc_on_cpu=%d batch_submits=%d compute_builds_serial=%d pcache_fetch_lock=%d split_before_draw=%d "
                 "ub_snapshot=%d split_ub_flush=%d occ_copy=%d mirrors=%d fsr4_tune=%d position_invariant=%d equal_depth_bias=%g "
-                "cap_spare_max=%lld staging_keep=%lld workers=%u acquire_ahead=%d import_chunk_mb=%u texture_budget=%lld set=%u notes=%s\n",
+                "cap_spare_max=%lld staging_keep=%lld workers=%u acquire_ahead=%d mesh_fallback_strict_fmul=%d a2c_in_pipeline=%d bc_copy_per_layer=%d import_chunk_mb=%u texture_budget=%lld set=%u notes=%s\n",
                 i, (int)p.astc_on_cpu, (int)p.batch_submits, (int)p.compute_builds_serial, (int)p.pcache_fetch_lock,
                 (int)p.split_before_draw, (int)p.ub_snapshot, (int)p.split_ub_flush, (int)p.occ_copy, (int)p.mirrors, (int)p.fsr4_tune,
                 (int)p.position_invariant, (double)p.equal_depth_bias, mbs(p.cap_spare_max), mbs(p.staging_keep), p.workers, (int)p.acquire_ahead,
+                (int)p.mesh_fallback_strict_fmul, (int)p.a2c_in_pipeline, (int)p.bc_copy_per_layer,
                 (unsigned)p.import_chunk_mb, mbs(p.texture_budget), (unsigned)p.set_by_switch, p.switch_notes);
     if (i == 0 || p.set_by_switch) log_block(1000 + i, p, f);   // (the block with switches set: still six lines under their length)
 }
 int main() {
+    for (int i = 0; i < 4; ++i) {
+        draw_fixture::open = true;
+        draw_fixture::events.clear();
+        draw_fixture::draw(i != 2, i == 1 ? 0xdc5db6b9f2ab0da2ull : 0xdc5db6b9f2ab0da3ull);
+        std::printf("HOOK %d %s\n", i, draw_fixture::events.c_str());
+    }
     const D devices[] = {
 @@DEVICES@@
     };
@@ -540,7 +604,7 @@ int main() {
         for (const char* name : {"RX_VK_MIRROR", "RX_VK_SPLIT_UBFLUSH", "RX_VK_UB_SNAPSHOT", "RX_VK_ASTC_CPU", "RX_VK_BATCH",
                                  "RX_VK_COMPUTE_SERIAL", "RX_VK_PCACHE_FETCH_LOCK", "RX_VK_SPLIT_BEFORE_DRAW", "RX_VK_OCC_COPY",
                                  "RX_VK_FSR4_TUNE", "RX_VK_NO_INVARIANT", "RX_VK_EQ_BIAS", "RX_VK_CAP_SPARE_MB",
-                                 "RX_VK_STAGING_KEEP_MB", "RX_VK_WORKERS", "RX_VK_ACQUIRE_AHEAD"})
+                                 "RX_VK_STAGING_KEEP_MB", "RX_VK_WORKERS", "RX_VK_ACQUIRE_AHEAD", "RX_VK_MESH_STRICT_FMUL"})
             env[name] = wordy;
         const DeviceFacts f = facts_of(devices[0]);
         DevicePolicy p = device_policy(f);
@@ -643,7 +707,7 @@ def check_source():
                        ("vk_draw.cpp", "static const float eq_bias = dev.policy.equal_depth_bias;"),
                        ("vk_draw.cpp", "q.set_serial(driver_faults_mode() == 2 || dev.policy.fault_gate_serial);"),
                        # (the Intel families' list written once: native_fadd_wanted asks policy_rule's)
-                       ("vk_main.cpp", "return policy_rule::native_fadd_listed(driver, device, version);")):
+                       ("vk_main.cpp", "return policy_rule::native_fadd_listed(driver, device, version, windows);")):
         if need not in sources.setdefault(path, (VK / path).read_text(encoding="utf-8")):
             raise SystemExit("FAIL: %s no longer has %s" % (path, need))
     if "0x7D00u" in main or "0xE200u" in main:
@@ -745,7 +809,11 @@ def main():
             raise SystemExit("FAIL: the switches' case %d names %s, or a value the fixture cannot hold" % (i, sorted(unknown)))
         sets = "".join(' env["%s"] = "%s";' % kv for kv in environment.items())
         cases.append("    env.clear();%s env_case(%d, devices[%d]);" % (sets, i, names.index(pc)))
-    source = FIXTURE.replace("@@DEVICES@@", "\n".join(c_row(pc) for pc in PCS)).replace("@@PRINTS@@", prints) \
+    draw = block((VK / "vk_draw.cpp").read_text(encoding="utf-8"), "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
+    hook = block(draw, "if (dev.policy.maxwell_bc4_pass_split")
+    if not draw.index("cp = program_for(") < draw.index(hook) < draw.index("begin_pass(cmd, at);") < draw.index("vkCmdDraw"):
+        raise SystemExit("FAIL: the Maxwell hook must be in draw after program selection and before the pass and draw")
+    source = FIXTURE.replace("@@DRAW_HOOK@@", hook).replace("@@DEVICES@@", "\n".join(c_row(pc) for pc in PCS)).replace("@@PRINTS@@", prints) \
                     .replace("@@RULES@@", rules).replace("@@ENV@@", "\n".join(cases))
     with tempfile.TemporaryDirectory(prefix="device-policy-") as tmp:
         tmp = Path(tmp)
@@ -762,6 +830,7 @@ def main():
     policies = {}
     logs = {}
     rule_values = {}
+    hooks = {}
     none = None
     envs = {}
     notes_length = parsed = None
@@ -784,11 +853,16 @@ def main():
         elif word == "RULE":
             i, value = rest.split()
             rule_values[int(i)] = int(value)
+        elif word == "HOOK":
+            i, events = rest.split()
+            hooks[int(i)] = events
         elif word == "NONE":
             none = rest.split()
         else:
             failures.append("a line the check does not know: %s" % line[:80])
 
+    if hooks != {0: "EBD", 1: "D", 2: "D", 3: "EBD"}:
+        failures.append("Maxwell draw hook: %s, expected a boundary before each matching retained draw only" % hooks)
     # (every field of the struct is one the fixture prints: a field added to DevicePolicy without a row here fails)
     header = (VK / "device_policy.h").read_text(encoding="utf-8")
     struct = block(header, "struct DevicePolicy {")
@@ -863,6 +937,26 @@ def main():
     amd = "".join(text for _, text in logs.get(names.index(AMD_WIN), []))
     if "on driver version 0x800161:" not in amd or "task_mesh_fallback=1(seen on 0x800161)" not in amd:
         failures.append("the log block does not say the driver's version and the one task_mesh_fallback was seen on: %s" % amd[:300])
+    # (DeviceFacts::arch() / arch_name() end-to-end on the facts log line across representative PCs)
+    for pc_name, want_arch in (
+        (NVIDIA, "nvidia_ampere"),
+        ("RTX 4070 Laptop (8 GB), NVIDIA's Windows driver", "nvidia_ada"),
+        ("GTX 1650 (4 GB), NVK", "nvidia_turing"),
+        (AMD_WIN, "amd_rdna2"),
+        ("RX 9070 XT, AMD's Windows driver (LLPC)", "amd_rdna4"),
+        ("RX 580 (8 GB), RADV on GCN", "amd_gcn"),
+        ("RX Vega 64 (8 GB), RADV on GFX9", "amd_vega"),
+        ("Steam Deck (LCD), RADV", "amd_rdna2"),
+        ("RX 5700 (8 GB), AMD's Windows driver (RDNA 1 compiler)", "amd_rdna1"),
+        ("Radeon 860M (0x1002:0x1114), AMD's Windows driver 26.10.1 (LLPC)", "amd_rdna3"),
+        (UHD, "intel_gen12"),
+        (B580, "intel_battlemage"),
+        ("Arc A750, Intel's Windows driver 101.9175", "intel_alchemist"),
+        ("llvmpipe", "unknown"),
+    ):
+        facts_line = logs.get(names.index(pc_name), [(0, "")])[0][1]
+        if "(arch %s)" % want_arch not in facts_line:
+            failures.append("%s: facts line missing (arch %s): %s" % (pc_name, want_arch, facts_line[:200]))
     for i, (expr, want) in enumerate(RULES):
         if rule_values.get(i) != want:
             failures.append("%s is %s, expected %d" % (expr, rule_values.get(i), want))

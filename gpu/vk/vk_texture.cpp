@@ -38,6 +38,7 @@
 
 #include "vk_texture.h"
 #include "vk_new.h"
+#include "cube_compat.h"
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
@@ -659,11 +660,13 @@ void helper_thread_start() {
 }
 
 VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp: through the pipeline cache kept across runs)
-namespace {
 /// (longshot) A texture pipeline (the ASTC decoder, the BC encoders, the GPU unswizzle) through the pipeline cache kept across
 /// runs, so that a later start finds it there; with none where that one is refused. Compiled without a cache the first time a
 /// texture needs it, inside a frame on the render thread, one costs a frame of hundreds of ms (the ASTC decoder's ~270 ms):
-/// texture_pipelines_warm makes them before the game.
+/// texture_pipelines_warm makes them before the game. vk_draw.cpp's upscale and mask helpers are made here too.
+/// extern_guarded_compute asks once more without the optimizer where the driver refused the optimized build: Intel's Windows
+/// driver on the Arc A-series (an A580 on 101.9175, #1874) did, and with the ASTC decoder refused, every ASTC texture was
+/// decoded on the CPU (a frame's uploads 30.9 s, the screen black after the opening cutscene).
 /// The caller holds no IntelDriverGate: the shared path takes that lock itself
 VkResult texture_compute_pipeline(const VkComputePipelineCreateInfo& ci, VkPipeline& out) {
     out = VK_NULL_HANDLE;
@@ -672,6 +675,7 @@ VkResult texture_compute_pipeline(const VkComputePipelineCreateInfo& ci, VkPipel
     IntelDriverGate gate;
     return extern_guarded_compute(VK_NULL_HANDLE, &ci, &out);
 }
+namespace {
 Staging staging(uint64_t n, uint64_t align = 256) {
     // Separate slices may already be read by the submission's parts sent before. A flush must not share their cache atom.
     align = std::max<uint64_t>(align, dev.props.limits.nonCoherentAtomSize);
@@ -794,7 +798,10 @@ bool astc_ready() {
     ci.layout = astc_layout;
     const VkResult r = texture_compute_pipeline(ci, astc_pipe);
     vkDestroyShaderModule(dev.device, m, nullptr);
-    if (r != VK_SUCCESS) return false;
+    if (r != VK_SUCCESS) {   // (said: on an Arc A580 its refusal was in no line, only in a frame's uploads of 30 s on the CPU)
+        logf("vk: the GPU ASTC decoder's pipeline was not made (%d): ASTC is decoded on the CPU", (int)r);
+        return false;
+    }
     state = 1;
     logf("vk: ASTC is decoded on the GPU (Eden's decoder, Switch 2 tiling)");
     return true;
@@ -883,14 +890,17 @@ uint32_t bc_layers() {
 /// three full barriers: an array of 90 layers and 11 levels made ~990 of them, and the GPU spent most of the time between
 /// them (Hyrule Field's entry on an RX 9070 XT: 51 ms an array at one layer a run, 15 ms at 8; #1720). 36 MB (32 for the
 /// image, 4 more of the output buffer), beside the 2048 x 2048 scratch's 20; not made on a card of small VRAM
-/// (low_vram_texture_mips) or where it would land in system memory. RX_VK_BC_SMALL_LAYERS=<n>: its layers (8; 1: no
-/// small scratch, every run one layer). One layer a run (ec89f92e) was for grid lines on the far ground, layers after a
-/// run's first wrong at the small levels on an RX 6600, and they came back with this scratch on AMD's Windows driver
-/// (#2006): the copy out of the encoder's buffer left the layers' pitch to the driver, and now gives it (bc_encode_into).
-/// Runs still never hold a repacked level (upload_astc_gpu)
+/// (low_vram_texture_mips) or where it would land in system memory. Its layers: 8 on
+/// RADV, NVIDIA's driver and AMD's Windows driver, 1 (no small scratch, every run one layer) on
+/// every other (device_policy.h bc_small_runs); RX_VK_BC_SMALL_LAYERS=<n> over that. On AMD's Windows driver (diagnosed
+/// on RDNA 2: RX 6700 XT, RX 6600), a multi-layer VkBufferImageCopy into a non-4-aligned compressed mip tail (e.g. 5x5
+/// mip 8) truncates to floor(w/4) x floor(h/4) blocks, leaving edge blocks zeroed (Hyrule Field's grid lines: ec89f92e,
+/// #2006, #2107, #2110); dev.policy.bc_copy_per_layer splits those copies into one region per layer in bc_encode_into so
+/// 8-layer runs stay clean across AMD's Windows driver. Runs still never hold a repacked level (upload_astc_gpu)
 constexpr uint32_t kBcSmallDim = 1024;
 uint32_t bc_small_layers() {
-    static const uint32_t n = getenv("RX_VK_BC_SMALL_LAYERS") ? std::clamp<uint32_t>((uint32_t)atoi(getenv("RX_VK_BC_SMALL_LAYERS")), 1u, kBcLayers) : kBcLayers;
+    static const uint32_t n = getenv("RX_VK_BC_SMALL_LAYERS") ? std::clamp<uint32_t>((uint32_t)atoi(getenv("RX_VK_BC_SMALL_LAYERS")), 1u, kBcLayers)
+                                                              : dev.policy.bc_small_runs ? kBcLayers : 1u;
     return n;
 }
 bool bc7_enabled() {
@@ -1109,11 +1119,27 @@ void bc_encode_into(VkCommandBuffer cmd, uint32_t w, uint32_t h, uint32_t n, Tex
     vkCmdDispatch(cmd, (pc.blocks_x + 7) / 8, (pc.blocks_y + 7) / 8, n);
     full_barrier(cmd);
     // (the buffer's rows and layers given in whole blocks, as the encoder wrote them: blocks_x * blocks_y blocks a layer.
-    // Left at 0, the driver worked the layers' pitch out from the extent, and a level not a multiple of 4 leaves that to
-    // its rounding: the terrain's material arrays are 1365 x 1365, and on AMD's Windows driver (an RX 6700 XT; an RX 6600
-    // before, ec89f92e) every layer after a run's first came out wrong, Hyrule Field's ground in a grid of dark lines, #2006)
-    const VkBufferImageCopy c{0, pc.blocks_x * 4, pc.blocks_y * 4, {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, n}, {dx, dy, 0}, {w, h, 1}};
-    vkCmdCopyBufferToImage(cmd, bc_out, dst.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    // On AMD's Windows driver (diagnosed on RDNA 2: RX 6700 XT, RX 6600; #2006, #2015), a single multi-layer
+    // VkBufferImageCopy (layerCount > 1) into a compressed mip-tail level whose extent is not a multiple of 4 (e.g. 5x5
+    // mip 8 on the 1365 x 1365 x 90 terrain arrays) truncates the copy to floor(w/4) x floor(h/4) blocks per layer, leaving
+    // the right and bottom edge blocks zeroed (pure black). When dev.policy.bc_copy_per_layer is on (AMD's Windows driver),
+    // emit one single-layer region per layer in the same vkCmdCopyBufferToImage call, keeping 8-layer decode/encode runs
+    // intact and leaving every other driver on the single-region path.)
+    if (dev.policy.bc_copy_per_layer && n > 1 && ((w & 3) || (h & 3))) {
+        const uint64_t layer_bytes = (uint64_t)pc.blocks_x * pc.blocks_y * 16;
+        for (uint32_t i0 = 0; i0 < n;) {
+            VkBufferImageCopy regions[8];
+            const uint32_t m = n - i0 < 8 ? n - i0 : 8;
+            for (uint32_t j = 0; j < m; ++j)
+                regions[j] = {(uint64_t)(i0 + j) * layer_bytes, pc.blocks_x * 4, pc.blocks_y * 4,
+                              {VK_IMAGE_ASPECT_COLOR_BIT, level, layer + i0 + j, 1}, {dx, dy, 0}, {w, h, 1}};
+            vkCmdCopyBufferToImage(cmd, bc_out, dst.image, VK_IMAGE_LAYOUT_GENERAL, m, regions);
+            i0 += m;
+        }
+    } else {
+        const VkBufferImageCopy c{0, pc.blocks_x * 4, pc.blocks_y * 4, {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, n}, {dx, dy, 0}, {w, h, 1}};
+        vkCmdCopyBufferToImage(cmd, bc_out, dst.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    }
     full_barrier(cmd);   // (the scratch and the buffer are the next part's)
 }
 
@@ -2729,8 +2755,18 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                      (int)x.format, (int)r);
         }
     }
-    if (x.type == VK_IMAGE_TYPE_2D && x.layers >= 6 && x.width == x.height && x.samples == VK_SAMPLE_COUNT_1_BIT)
-        flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, x.cube = true;
+    {   // (cube_compat.h: dev.policy.bc_array_no_cube, AMD's Windows driver on GCN: an ordinary BC array whose layers are not a multiple of 6 is no stack of cubes, and it sampled one wrong with the bit)
+        const bool could_be_cube = x.type == VK_IMAGE_TYPE_2D && x.layers >= 6 && x.width == x.height &&
+                                   x.samples == VK_SAMPLE_COUNT_1_BIT;
+        if (cube_compat::compatible(could_be_cube, dev.policy.bc_array_no_cube, d.target == NVN_TEXTURE_TARGET_2D_ARRAY, is_bc(x.format), x.layers)) {
+            flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, x.cube = true;
+        } else if (could_be_cube) {
+            static std::atomic<unsigned> logged{0};
+            if (logged++ < 8)
+                logf("vk: texture %#llx %ux%u x%u (format %d) made without cube compatibility (a BC array, not a cube)",
+                     (unsigned long long)t->gpu, x.width, x.height, x.layers, (int)x.format);
+        }
+    }
     if (x.type == VK_IMAGE_TYPE_3D) {
         flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
         if (dev.view_2d_of_3d) flags |= VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT;
@@ -3643,7 +3679,15 @@ VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkIm
         layer0 = 0, nlayers = 1;
         break;
     case VK_IMAGE_VIEW_TYPE_CUBE: case VK_IMAGE_VIEW_TYPE_CUBE_ARRAY:
-        if (!tex->cube) return VK_NULL_HANDLE;
+        if (!tex->cube) {
+            if (dev.policy.bc_array_no_cube && tex->layers >= 6) {   // (a draw asking for a cube of an image made without the bit, as a BC array: no view)
+                static std::atomic<unsigned> logged{0};
+                if (logged++ < 8)
+                    logf("vk: cube view of texture %#llx (%u layers) refused: made without cube compatibility",
+                         (unsigned long long)tex->gpu, tex->layers);
+            }
+            return VK_NULL_HANDLE;
+        }
         if (type == VK_IMAGE_VIEW_TYPE_CUBE) nlayers = 6;
         else nlayers = std::max(6u, nlayers / 6 * 6);
         if (layer0 + nlayers > tex->layers) return VK_NULL_HANDLE;
@@ -5601,7 +5645,8 @@ void texture_frame(uint64_t completed) {
             dynamic_floor = vram_compact::update_dynamic_floor(dynamic_floor, total_bytes, used, pressure, allowed);
         }
     }
-    const uint64_t active_floor = known ? dynamic_floor : 0;
+    // (and none past the allowance: vram_compact::floor_within)
+    const uint64_t active_floor = known ? vram_compact::floor_within(dynamic_floor, used, allowed) : 0;
     // (mem_account.h, the arbiter: one look at the lines for every pool. They are the ones read here before: pressure past 90%
     // of the allowance, level 1, the 90% rule's below and the target pool's "halve"; the count past 97% of it, level 2, the
     // pool's "flush". At level 0, a card with room, nothing more happens here than before)
@@ -5663,7 +5708,7 @@ void texture_frame(uint64_t completed) {
     // count as it is, the same ratchet, past the allowance too: there no eviction can bring the count down)
     if (known && !kept_only && used > count_line && !room_in_blocks) {
         const uint64_t over = used - count_line;
-        const uint64_t floor = vram_compact::texture_min_floor(allowed);
+        const uint64_t floor = vram_compact::count_line_floor(used, allowed);   // (none past the allowance)
         uint64_t cut = total_bytes > over ? total_bytes - over : 0;
         if (floor && cut < floor) cut = floor;
         budget = std::min(budget, cut);

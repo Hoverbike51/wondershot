@@ -42,6 +42,8 @@ Device choose(unsigned vendor, unsigned device, int mesh_mode, const char* overr
     return dev;
 }
 
+struct Profile { bool need_mesh_num_workgroups = false; };
+Profile& profile() { static Profile p; return p; }
 uint32_t cache_mesh_key(const Device& dev) {
     @STAMP@;
     return mesh;

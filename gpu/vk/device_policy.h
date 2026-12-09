@@ -34,6 +34,7 @@
 #include "astc_bc_policy.h"
 #include "auto_settings.h"
 #include "fallback_size_policy.h"
+#include "gpu_arch.h"
 #include "gpu_clock.h"
 #include "intel_compiles.h"
 #include "mesh_mode.h"
@@ -45,14 +46,6 @@
 #include "vram_compact.h"
 
 namespace mkwvk {
-
-// AMD RDNA 4 (GFX12): Navi 48 (0x7550 RX 9070 series, 0x7551 Radeon AI PRO R9700) and Navi 44 (0x7590 RX 9060 series),
-// with name matching as a fallback for future or uncatalogued GFX12 cards.
-inline bool is_rdna4(uint32_t vendor_id, uint32_t device_id, const char* device_name) {
-    if (vendor_id != 0x1002) return false;
-    if (device_id == 0x7550 || device_id == 0x7551 || device_id == 0x7590) return true;
-    return device_name && (std::strstr(device_name, "RX 9") || std::strstr(device_name, "GFX12"));
-}
 
 struct DeviceFacts {
     // who
@@ -90,11 +83,17 @@ struct DeviceFacts {
     bool nvidia() const { return vendor_id == 0x10DE; }
     bool amd() const { return vendor_id == 0x1002; }
     bool intel() const { return vendor_id == 0x8086; }
+    bool amd_win() const { return windows && driver_id == VK_DRIVER_ID_AMD_PROPRIETARY; }
     bool radv() const { return driver_id == VK_DRIVER_ID_MESA_RADV; }
     bool radv_gcn() const { return radv() && !storage_io16; }
     bool deck_apu() const { return gpu_clock::deck_apu(device_name); }
     bool handheld() const { return (steam_deck_env && integrated()) || deck_apu(); }   // (auto_profile's hw.handheld)
-    bool rdna4() const { return is_rdna4(vendor_id, device_id, device_name); }
+    GpuArch arch() const { return classify_gpu_arch(vendor_id, device_id, device_name, radv_gcn()); }
+    const char* arch_name() const { return gpu_arch_name(arch()); }
+    bool rdna1() const { return arch() == GpuArch::AmdRdna1; }
+    bool rdna2() const { return arch() == GpuArch::AmdRdna2; }
+    bool rdna3() const { return arch() == GpuArch::AmdRdna3; }
+    bool rdna4() const { return arch() == GpuArch::AmdRdna4; }
 };
 
 // The rules that are a number or a yes from one or two facts, each as its site has it. device_policy() calls them with
@@ -104,14 +103,31 @@ namespace policy_rule {
 constexpr uint64_t kMB = 1ull << 20, kGB = 1ull << 30;
 
 /// RX_VK_NATIVE_FADD unset: the drivers the GPU's own float add was run on (vk_main.cpp native_fadd_wanted has the runs).
-/// NVIDIA's driver; Intel's Windows driver on Meteor Lake and Arrow Lake (0x7Dxx) from 101.9175, Battlemage (0xE2xx) from
-/// 101.9154 and Panther Lake (0xB0xx) from 101.9150
-inline bool native_fadd_listed(VkDriverId driver, uint32_t device, uint32_t version) {
+/// NVIDIA's driver; AMD's Windows driver on Radeon 860M/840M (0x1114) from 0x8001a0 (Adrenalin 26.10.1); Intel's Windows
+/// driver on Meteor Lake and Arrow Lake (0x7Dxx) from 101.9175, Battlemage (0xE2xx) from
+/// 101.9154, Panther Lake (0xB0xx) from 101.9150 and Lunar Lake (0x64xx: 0x6420, 0x64A0, 0x64B0) from 101.8991 (with the loop
+/// Arc 140Vs lost the device, at 499dbfd0 among other programs: Longshot issues 844, 878, 1027 and 1225). Intel's Windows driverVersion is
+/// 101 << 14 | build on every family; Mesa's Intel driver numbers its versions otherwise and is never listed
+inline bool native_fadd_listed(VkDriverId driver, uint32_t device, uint32_t version, bool windows) {
     if (driver == VK_DRIVER_ID_NVIDIA_PROPRIETARY) return true;
+    if (driver == VK_DRIVER_ID_AMD_PROPRIETARY) return windows && device == 0x1114u && version >= 0x8001a0u;
     if (driver != VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS) return false;
     return ((device & 0xFF00u) == 0x7D00u && version >= (101u << 14 | 9175u)) ||
            ((device & 0xFF00u) == 0xE200u && version >= (101u << 14 | 9154u)) ||
-           ((device & 0xFF00u) == 0xB000u && version >= (101u << 14 | 9150u));
+           ((device & 0xFF00u) == 0xB000u && version >= (101u << 14 | 9150u)) ||
+           ((device & 0xFF00u) == 0x6400u && version >= (101u << 14 | 8991u));
+}
+
+/// Default depth-bias margin for EQUAL colour passes after a Z-prepass (vk_draw.cpp dynamic_state).
+/// Intel's Windows driver needs 64 units on older/integrated families where depth and colour programs do not match to the
+/// last bit (issue 17, Arc B390). On discrete Battlemage (0xE2xx, e.g. Arc B570 / B580) the margin's LESS_OR_EQUAL lets
+/// alpha-tested Z-prepass cutouts (fallen leaves, Link's hair, distant tree cards) pass depth where the prepass
+/// discarded them, rendering opaque rectangles (issue #1413); keep it 0 there. Lunar Lake (0x64xx, Arc 140V, 101.8991) the
+/// same: the ivy, leaves and grass of Kokiri Forest drew their whole quads, and with the game's EQUAL the ground has no holes.
+inline float equal_depth_bias(VkDriverId driver, uint32_t device) {
+    if (driver != VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS) return 0.0f;
+    if ((device & 0xFF00u) == 0xE200u || (device & 0xFF00u) == 0x6400u) return 0.0f;
+    return 64.0f;
 }
 
 /// The mirrors' budget (vk_memory.cpp mirror_budget): a third of the card, at most 1700 MB, on a card of 6.5 GB or less,
@@ -235,6 +251,7 @@ inline bool parse_decimal(const char* text, double hi, double& out) {
 enum class Sw : unsigned {
     astc_on_cpu, batch_submits, compute_builds_serial, pcache_fetch_lock, split_before_draw, ub_snapshot, split_ub_flush,
     occ_copy, mirrors, fsr4_tune, position_invariant, equal_depth_bias, cap_spare_max, staging_keep, workers, acquire_ahead,
+    mesh_fallback_strict_fmul, a2c_in_pipeline, bc_copy_per_layer,
     fetch_bounds, nan_bits, gather_offset,   // (device_policy_fixes_env's three)
     count
 };
@@ -265,6 +282,36 @@ struct DevicePolicy {
     // Players of OoT ports on those cards saw black and white blocks where a NaN test did not hold. The colour outputs'
     // NaN guard is such a test too. RX_VK_NAN_BITS. Read (coopmat_init)
     bool nan_bits = false;
+    // AMD's older Windows shader compiler (RDNA 1 and 2, RX 5000 and RX 6000: same driverInfo check as nan_bits): in
+    // compute-fallback mesh stages, where gl_Position cannot be decorated Invariant, the compiler ignores NoContraction
+    // (even with DISABLE_OPTIMIZATION_BIT) and reassociates fma(t, v * rsq, add) into fma(rsq * t, v, add) in depth-only
+    // passes where v * rsq has one use while keeping v * rsq in the colour pass. The 1-ULP shift on grass blade tips
+    // fails the colour pass's EQUAL depth test and flashes white (sky) triangles (issues 1710, 1799, 1934; seen on
+    // 0x800161 / 26.11.2). Emitting NoContraction f32 multiplies as fma(a, b, -0.0f) (IEEE-754 bit-exact, single
+    // v_fmaak_f32) blocks the reassociation. RX_VK_MESH_STRICT_FMUL. Read (coopmat_init; in the program cache's stamp)
+    bool mesh_fallback_strict_fmul = false;
+    // AMD's Windows driver on GCN (Polaris, Vega): alpha-to-coverage is kept in the graphics pipeline, not set as dynamic
+    // state (VK_EXT_extended_dynamic_state3), which that driver applies even when the state says off: coloured specks on
+    // foliage and hair (Longshot issues 717 and 2520, an RX 580 2048SP on 0x800117; NX2navi issue 67). Held on in the run that
+    // restored the foliage (the graphics pipeline library, RX_VK_GPL, needs the dynamic state and is off by default).
+    // RX_VK_A2C_IN_PIPELINE. Read (vk_main.cpp create_device, which then leaves dev.eds3_a2c off)
+    bool a2c_in_pipeline = false;
+    // AMD's Windows driver on GCN: a BC-compressed ordinary 2D array whose layer count is not a multiple of 6 is made
+    // without VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT. With it that driver sampled such arrays wrong (the speckles and the missing
+    // Kakariko canopy, issue 2520: three 128 x 128 arrays of 88 layers). A cube view of one is then refused (and logged), which
+    // no draw seen asks for; every other driver keeps the bit, as nothing is wrong there. No switch. Read (vk_texture.cpp,
+    // where the image is made, through cube_compat.h)
+    bool bc_array_no_cube = false;
+    // AMD's Windows driver (diagnosed on RDNA 2: RX 6700 XT, RX 6600, driver 0x800161): a single multi-layer
+    // VkBufferImageCopy (layerCount > 1) into a block-compressed (BC3/BC7) mip-tail level whose extent is not a multiple
+    // of 4 (e.g. 5x5 mip 8 on the 1365 x 1365 x 90 terrain material arrays, 6x6 on 1536/768, 9x9 on 300) truncates the
+    // copy to floor(w/4) x floor(h/4) blocks per layer, leaving the right and bottom edge blocks zeroed (pure black) even
+    // with explicit bufferRowLength/bufferImageHeight (#2006, #2015). Splitting non-4-aligned multi-layer copies into one
+    // VkBufferImageCopy region per layer inside the same call uses the single-layer copy path at zero measurable cost while
+    // keeping 8-layer decode/encode runs intact; enabled across AMD's Windows driver (matching bc_small_runs) so untested
+    // AMD Windows generations (RDNA 1, RDNA 3, GCN) cannot regress #2006. RX_VK_BC_COPY_PER_LAYER. Read
+    // (vk_texture.cpp bc_encode_into)
+    bool bc_copy_per_layer = false;
     // AMD's and Intel's drivers and the mobile ones Eden runs on: gathers nudged by 1/512 of a texel, so that the four
     // texels a gather picks match Maxwell's at texel edges (emit_spirv_image.cpp ImageGatherSubpixelOffset, Eden's, which
     // Hookshot had never turned on). Eden and Lichii turn it on for these drivers: shadow edges drawn as dashed lines
@@ -278,12 +325,13 @@ struct DevicePolicy {
     // pass the same position. By the vendor, so NVK goes without them as NVIDIA's own compiler does: whether Mesa's
     // compiler needs them wants a run on NVK. RX_VK_NO_INVARIANT turns them off. Read (vk_coopmat.cpp coopmat_init)
     bool position_invariant = false;
-    // Intel's Windows driver: a colour pass tests EQUAL against what another program wrote, and its compiler does not give
-    // the two the same position to the last bit (holes in the ground, issue 17, Arc B390); 64 units towards the camera.
-    // Not Mesa's: the game's EQUAL holds there (Iris Xe, Mesa 26.2.7: Kakariko, the Death Mountain gate and trail
-    // without a hole), and the margin's LESS_OR_EQUAL passes everything in front, not only the last bits: the terrain
-    // drew over the canyon's rocks on Death Mountain Trail, a flat wall where its depth pass had none. RX_VK_EQ_BIAS=<units>,
-    // 0 off. Read (vk_draw.cpp dynamic_state)
+    // Intel's Windows driver (except Battlemage, 0xE2xx, and Lunar Lake, 0x64xx): a colour pass tests EQUAL against what another
+    // program wrote, and its compiler does not give the two the same position to the last bit (holes in the ground,
+    // issue 17, Arc B390); 64 units towards the camera. Not Mesa's (Iris Xe, Mesa 26.2.7: Kakariko, the Death Mountain
+    // gate and trail without a hole) and not Battlemage (Arc B570, 101.9175: Castle Town Market and Hyrule Field without
+    // a hole) or Lunar Lake (Arc 140V, 101.8991: Kokiri Forest foliage cut out and ground without holes with the margin
+    // off), where the margin's LESS_OR_EQUAL passes discarded alpha-tested Z-prepass cutouts as opaque rectangles
+    // (issue #1413) or draws terrain in front of rocks. RX_VK_EQ_BIAS=<units>, 0 off. Read (vk_draw.cpp dynamic_state)
     float equal_depth_bias = 0;
     // AMD but RADV: task and mesh programs built without the driver's optimizer, which hangs the GPU; on RADV they
     // reset it built without. RX_VK_MESH_OPT. Site (vk_draw.cpp), step 4
@@ -325,6 +373,10 @@ struct DevicePolicy {
     // found, so whether Mesa's driver or a GPU without mesh shaders needs it wants a run. RX_VK_SPLIT_BEFORE_DRAW. Read
     // (vk_replay.cpp part_ends_before_draw)
     bool split_before_draw = false;
+    // Quadro M2000M (Maxwell, 0x13b0): a pass boundary before program 0xdc5db6b9f2ab0da3 repeatedly kept
+    // the title-to-tree scene running in local tests with the draw retained. The Xid 31 root cause is unconfirmed;
+    // keep this workaround scoped to the tested device, driver and Linux.
+    bool maxwell_bc4_pass_split = false;
     // Off by default: large GPU ASTC uploads split across bounded submissions (RX_VK_ASTC_CHUNK_MPX), avoiding the one
     // long upload submission that had Windows reset integrated AMD GPUs on Kokiri Forest's terrain arrays.
     // RX_VK_ASTC_CPU forces CPU decoding to RGBA8 and raises the iGPU texture cap above 16 GB RAM. Read
@@ -372,8 +424,10 @@ struct DevicePolicy {
     // RX_VK_SPLIT_UBFLUSH. Read (vk_replay.cpp)
     bool split_ub_flush = true;
     // The GPU's own float add on storage buffers, where the card has it and a run has shown it right
-    // (policy_rule::native_fadd_listed, the one list: NVIDIA's driver; Intel's Windows driver from 101.9175 on Meteor Lake
-    // and Arrow Lake, 101.9154 on Battlemage, 101.9150 on Panther Lake); elsewhere the compare-exchange loop.
+    // (policy_rule::native_fadd_listed, the one list: NVIDIA's driver; AMD's Windows driver on 0x1114 from 0x8001a0;
+    // Intel's Windows driver from 101.9175 on Meteor Lake and Arrow Lake, 101.9154 on Battlemage, 101.9150 on Panther Lake,
+    // and 101.8991 on Lunar Lake);
+    // elsewhere the compare-exchange loop.
     // RX_VK_NATIVE_FADD, read at the site. Site (create_device, which asks the list itself), step 5
     bool native_float_add = false;
     // A subgroup can have more than 32 lanes: the long warp path for the stages the GPU does not pin to 32 (the site's
@@ -381,9 +435,11 @@ struct DevicePolicy {
     bool warp64 = false;
 
     // ---- measured on one card ----
-    // RADV but on GCN 1-4: the replay's submits held and sent as one (a Radeon 8060S: the submit 70 -> 6 ms a frame; an
-    // RX 580 loses 4 fps). GCN is DeviceFacts::radv_gcn, the one definition (not a 64-lane test, which RX_VK_NO_SUBGROUP_PIN
-    // makes true of every 64-lane card and which takes Vega (GFX9) for GCN too). RX_VK_BATCH. Read (vk_replay.cpp batch_on)
+    // RADV but on GCN 1-4 and on a discrete RDNA 4 card: the replay's submits held and sent as one (a Radeon 8060S: the
+    // submit 70 -> 6 ms a frame; an RX 580 loses 4 fps). GCN is DeviceFacts::radv_gcn, the one definition (not a 64-lane
+    // test, which RX_VK_NO_SUBGROUP_PIN makes true of every 64-lane card and which takes Vega (GFX9) for GCN too). On an
+    // RX 9070 XT the gaps between held submits let the card's clock drop (median 1715 MHz held, 2589 MHz sent at once) and
+    // the frame is a quarter longer: hf48run 62 -> 81 fps with them sent at once. RX_VK_BATCH. Read (vk_replay.cpp batch_on)
     bool batch_submits = false;
     // RADV and AMD RDNA 4 on AMD's proprietary driver: the software matrix multiplies' unrolled forms are tried (measured on the
     // Steam Deck and an RX 9060 XT); a test shader on the device then says which is used. RX_VK_MMA_UNROLL. Site
@@ -425,6 +481,13 @@ struct DevicePolicy {
     // NVIDIA's own cache is warm and programs load at create (pcache_load.h decides with those). RX_VK_PCACHE_LOAD. Site
     // (vk_draw.cpp pcache_load_off), step 4
     bool pcache_small_pc = false;
+    // RADV, NVIDIA's driver, and AMD's Windows driver: an ASTC array kept as BC re-encodes its levels of 1024 or less 8
+    // layers a run, through the small scratch (vk_texture.cpp bc_small_layers; 51 ms an array at one layer a run, 15 at 8,
+    // on an RX 9070 XT, RADV). On AMD's Windows driver, bc_copy_per_layer splits non-4-aligned multi-layer mip-tail copies
+    // so Hyrule Field's dark grid lines (#2006, #2107, #2110) no longer occur while keeping 8-layer runs and
+    // RX_VK_BC_LEVELS mip grouping. Unchecked drivers (AMDVLK, Intel's, NVK and the rest) stay at one layer a run.
+    // RX_VK_BC_SMALL_LAYERS (1-8, read at the site; set, it replaces this). Read (vk_texture.cpp bc_small_layers)
+    bool bc_small_runs = false;
 
     // ---- sizes ----
     // Reports whether the GPU meets the low-memory thresholds. Texture trimming uses the Low-end mode setting.
@@ -511,6 +574,10 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     // one driver's bug
     p.fetch_bounds = !f.nvidia();
     p.nan_bits = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
+    p.mesh_fallback_strict_fmul = p.nan_bits;
+    p.a2c_in_pipeline = f.amd_win() && f.arch() == GpuArch::AmdGcn;
+    p.bc_array_no_cube = p.a2c_in_pipeline;
+    p.bc_copy_per_layer = f.amd_win();
     switch (f.driver_id) {
     case VK_DRIVER_ID_AMD_PROPRIETARY:
     case VK_DRIVER_ID_AMD_OPEN_SOURCE:
@@ -526,7 +593,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     }
     p.frag_shuffle_fallback = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
     p.position_invariant = !f.nvidia();
-    p.equal_depth_bias = f.driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS ? 64.0f : 0.0f;
+    p.equal_depth_bias = policy_rule::equal_depth_bias(f.driver_id, f.device_id);
     p.mesh_no_optimizer = f.amd() && !f.radv();
     // (corrected: the driver the deadlock is in, RADV, and not "AMD off Windows", which also took AMDVLK. To go back:
     // !f.windows && f.amd(), here and in create_device)
@@ -548,6 +615,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.compute_builds_serial = f.driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS;
     p.pcache_fetch_lock = f.windows && f.intel();
     p.split_before_draw = f.intel();
+    p.maxwell_bc4_pass_split = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && f.device_id == 0x13b0;
     p.astc_on_cpu = false;
     p.inline_deku_web_loads = f.nvidia();
     p.networks_left_out = !f.nvidia();
@@ -562,12 +630,12 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.import_chunk_mb = p.mirrors ? 4 : 16;
     p.ub_snapshot = f.intel();
     p.split_ub_flush = !f.intel() || p.mirrors;
-    p.native_float_add = native_fadd_listed(f.driver_id, f.device_id, f.driver_version) && f.float32_atomic_add;
+    p.native_float_add = native_fadd_listed(f.driver_id, f.device_id, f.driver_version, f.windows) && f.float32_atomic_add;
     p.warp64 = f.subgroup_max > 32;
 
     // measured on one card
     // (corrected: GCN by the one definition, radv_gcn. To go back: f.radv() && !(f.sg32_stages == 0 && f.subgroup_size > 32))
-    p.batch_submits = f.radv() && !f.radv_gcn();
+    p.batch_submits = f.radv() && !f.radv_gcn() && !(f.rdna4() && f.discrete());
     p.mma_unroll_try = f.radv() || (f.rdna4() && f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY);
     p.global_table_loop = f.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA && f.storage_buffer_array_dynamic_indexing;
     p.occ_copy = f.driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS && f.discrete();
@@ -576,6 +644,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.readback_late_newest = f.handheld();
     p.acquire_ahead = true;   // (every driver; not under frame generation or FIFO: vk_replay.cpp acquire_ahead_wanted)
     p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && (f.ram >> 20) && (f.ram >> 20) <= 20480;
+    p.bc_small_runs = f.radv() || f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY || f.amd_win();
 
     // sizes
     p.small_vram_textures = small_vram_textures(allowed, integrated, f.ram);
@@ -669,6 +738,9 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
     flag(Sw::split_before_draw, "RX_VK_SPLIT_BEFORE_DRAW", p.split_before_draw);
     flag(Sw::occ_copy, "RX_VK_OCC_COPY", p.occ_copy);
     flag(Sw::acquire_ahead, "RX_VK_ACQUIRE_AHEAD", p.acquire_ahead);
+    flag(Sw::mesh_fallback_strict_fmul, "RX_VK_MESH_STRICT_FMUL", p.mesh_fallback_strict_fmul);
+    flag(Sw::a2c_in_pipeline, "RX_VK_A2C_IN_PIPELINE", p.a2c_in_pipeline);
+    flag(Sw::bc_copy_per_layer, "RX_VK_BC_COPY_PER_LAYER", p.bc_copy_per_layer);
     {   // (off only: the tuning rewrites AMD's shaders for AMD's GPUs, and a value that says on leaves the default)
         const char* e = nullptr;
         if (word("RX_VK_FSR4_TUNE", e) == 0) p.fsr4_tune = false, mark(Sw::fsr4_tune, "RX_VK_FSR4_TUNE", e);
@@ -740,10 +812,10 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
     const auto mb = [](uint64_t bytes) { return (unsigned long long)(bytes >> 20); };
     {
         PolicyLine l("facts");
-        l.add(" %04x:%04x, driver id %d, version %#x (%.100s), type %d, %s; VRAM %llu MB, allowed at the start %llu MB, RAM %llu MB,"
+        l.add(" %04x:%04x (arch %s), driver id %d, version %#x (%.100s), type %d, %s; VRAM %llu MB, allowed at the start %llu MB, RAM %llu MB,"
               " resizable BAR %d; CPUs %u (%u usable, %u cores); mesh shaders %d, float add %d, cooperative matrices %d, 16-bit stage"
               " inputs %d, lanes %u to %u (32 on stages %#x)",
-              (unsigned)f.vendor_id, (unsigned)f.device_id, (int)f.driver_id, (unsigned)f.driver_version, f.driver_info, (int)f.device_type,
+              (unsigned)f.vendor_id, (unsigned)f.device_id, f.arch_name(), (int)f.driver_id, (unsigned)f.driver_version, f.driver_info, (int)f.device_type,
               f.windows ? "Windows" : "not Windows", mb(f.vram_heap), mb(f.allowed_at_start), mb(f.ram), (int)f.rebar, f.cpus_all,
               f.cpus_usable, f.cores_usable, (int)f.mesh_shader, (int)f.float32_atomic_add, (int)f.coop_matrix_ext, (int)f.storage_io16,
               (unsigned)f.subgroup_size, (unsigned)f.subgroup_max, (unsigned)f.sg32_stages);
@@ -754,6 +826,10 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.add(" on driver version %#x:", (unsigned)f.driver_version);
         l.flag("fetch_bounds", p.fetch_bounds, p.set(Sw::fetch_bounds));
         l.flag("nan_bits", p.nan_bits, p.set(Sw::nan_bits));
+        l.flag("mesh_fallback_strict_fmul", p.mesh_fallback_strict_fmul, p.set(Sw::mesh_fallback_strict_fmul), "0x800161");
+        l.flag("a2c_in_pipeline", p.a2c_in_pipeline, p.set(Sw::a2c_in_pipeline), "0x800117");
+        l.flag("bc_array_no_cube", p.bc_array_no_cube);
+        l.flag("bc_copy_per_layer", p.bc_copy_per_layer, p.set(Sw::bc_copy_per_layer), "0x800161");
         l.flag("gather_offset", p.gather_offset, p.set(Sw::gather_offset));
         l.flag("frag_shuffle_fallback", p.frag_shuffle_fallback);
         l.flag("position_invariant", p.position_invariant, p.set(Sw::position_invariant));
@@ -768,6 +844,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("compute_builds_serial", p.compute_builds_serial, p.set(Sw::compute_builds_serial));
         l.flag("pcache_fetch_lock", p.pcache_fetch_lock, p.set(Sw::pcache_fetch_lock), "101.9175");
         l.flag("split_before_draw", p.split_before_draw, p.set(Sw::split_before_draw), "101.9154");
+        l.flag("maxwell_bc4_pass_split", p.maxwell_bc4_pass_split, false, "Quadro M2000M 0x13b0 Linux");
         l.flag("astc_on_cpu", p.astc_on_cpu, p.set(Sw::astc_on_cpu));
         l.flag("inline_deku_web_loads", p.inline_deku_web_loads);
         l.flag("networks_left_out", p.networks_left_out);
@@ -784,7 +861,8 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.add(" import_chunk=%u MB", (unsigned)p.import_chunk_mb);
         l.flag("ub_snapshot", p.ub_snapshot, p.set(Sw::ub_snapshot));
         l.flag("split_ub_flush", p.split_ub_flush, p.set(Sw::split_ub_flush));
-        l.flag("native_float_add", p.native_float_add, false, f.nvidia() ? nullptr : "Intel 101.9150 to 101.9175 by family");
+        l.flag("native_float_add", p.native_float_add, false,
+               f.nvidia() ? nullptr : f.amd() ? "AMD 0x8001a0" : "Intel 101.8991 to 101.9175 by family");
         l.flag("warp64", p.warp64);
         l.flag("batch_submits", p.batch_submits, p.set(Sw::batch_submits));
         l.flag("mma_unroll_try", p.mma_unroll_try);
@@ -796,6 +874,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("readback_late_newest", p.readback_late_newest);
         l.flag("acquire_ahead", p.acquire_ahead, p.set(Sw::acquire_ahead));
         l.flag("pcache_small_pc", p.pcache_small_pc);
+        l.flag("bc_small_runs", p.bc_small_runs);
         line(l.text);
     }
     {

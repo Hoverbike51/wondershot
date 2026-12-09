@@ -29,6 +29,7 @@ FIXTURE = r"""
 #include <cstdio>
 #include <cstdlib>
 constexpr uint32_t kBcLayers = 8;
+struct { struct { bool bc_small_runs = true; } policy; } dev;   // (the policy: runs of 8 on this driver)
 #include "small.inc"
 int main() {
     std::printf("%u\n", bc_small_layers());

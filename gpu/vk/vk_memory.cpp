@@ -159,11 +159,52 @@ struct Pool {
 };
 uint64_t mem_rec_value = 0, mem_completed = 0;   // (the recording being made, and the GPU's progress)
 
+// (longshot) The pool table's lookups. The pools may overlap: the game makes pools over other pools' memory, and the host lists
+// each one (host/nvdrv.c hos_gpu_pools). Every lookup took the last pool starting at or below an address; with a short pool
+// starting inside a long one, that is the short one, which doesn't hold an address in the long one past its end, and the lookup
+// found no pool: a binding there got no import. A lookup now takes that pool when it holds what is asked, as before, and else
+// the nearest pool below it that does, by `outer`: the last pool before this one whose end is past this one's start. The pools
+// between the two end before this one starts, so none of them holds an address at or above its start; a lookup goes down that
+// chain, one step for each pool that doesn't hold all it asks (a short pool inside a long one points at the long one).
 struct GuestPool {
+    static constexpr uint32_t kNone = UINT32_MAX;
     uint64_t lo = 0, hi = 0;   // (aligned outwards the same way, so an import covers what the lookup found)
+    uint32_t outer = kNone;    // (the index of the last pool before this one in the table whose end is past its start)
+    uint64_t reach = UINT64_MAX;   // (the furthest end of this pool and its outers' chain: a lookup stops where it's behind;
+                                   // unlinked, none)
+
+    /// Each pool's outer and reach, in a table sorted by lo, then hi
+    static void link(std::vector<GuestPool>& pools) {
+        std::vector<uint32_t> open;   // (the pools whose end may be past a later one's start, the last one on top)
+        for (size_t i = 0; i < pools.size(); i++) {
+            while (!open.empty() && pools[open.back()].hi <= pools[i].lo) open.pop_back();   // (and past every later start)
+            pools[i].outer = open.empty() ? kNone : open.back();
+            pools[i].reach = open.empty() ? pools[i].hi : std::max(pools[i].hi, pools[open.back()].reach);
+            open.push_back((uint32_t)i);
+        }
+    }
+    /// The index of the pool holding [a, a + n): the last one starting at or below a when it does, else the nearest one below it
+    /// that does; -1 when none does or n is 0
+    static long holding(const std::vector<GuestPool>& pools, uint64_t a, uint64_t n) {
+        if (!n) return -1;
+        const auto at = std::upper_bound(pools.begin(), pools.end(), a, [](uint64_t v, const GuestPool& p) { return v < p.lo; });
+        for (uint32_t i = at == pools.begin() ? kNone : (uint32_t)(at - pools.begin() - 1); i != kNone; i = pools[i].outer) {
+            if (pools[i].reach <= a || pools[i].reach - a < n) break;   // (no pool left on the chain reaches a + n)
+            if (pools[i].hi > a && pools[i].hi - a >= n) return (long)i;
+        }
+        return -1;
+    }
+    /// Whether a pool overlaps [a, b)
+    static bool overlapping(const std::vector<GuestPool>& pools, uint64_t a, uint64_t b) {
+        const auto at = std::lower_bound(pools.begin(), pools.end(), b, [](const GuestPool& p, uint64_t v) { return p.lo < v; });
+        for (uint32_t i = at == pools.begin() ? kNone : (uint32_t)(at - pools.begin() - 1); i != kNone && pools[i].reach > a;
+             i = pools[i].outer)
+            if (pools[i].hi > a) return true;
+        return false;
+    }
 };
 
-std::vector<GuestPool> guest_pools;   // by lo, from the host
+std::vector<GuestPool> guest_pools;   // by lo, then hi, from the host, linked (GuestPool::link); they may overlap
 std::atomic<uint64_t> guest_pools_gen{1};   // (bumped when that table is replaced: a span cached without the lock goes stale)
 std::map<uint64_t, Pool> imported;    // by lo, made on first use
 Pool* last_pool = nullptr;            // (the last pool_of hit: draws in a row bind buffers of the same pools)
@@ -745,7 +786,9 @@ void memory_sync() {
     if (g == generation) return;
     generation = g;
     static thread_local std::vector<std::array<uint64_t, 2>> list(8192);
-    const int n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size());
+    int n;   // (longshot: a full list left the highest pools out, so it is asked again, twice as long)
+    while ((n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size())) == (int)list.size())
+        list.resize(list.size() * 2);
     std::vector<GuestPool> next;
     next.reserve(n > 0 ? (size_t)n : 0);
     for (int i = 0; i < n; i++) {
@@ -755,7 +798,8 @@ void memory_sync() {
         p.hi = (list[i][0] + list[i][1] + align - 1) & ~(align - 1);
         next.push_back(p);
     }
-    std::sort(next.begin(), next.end(), [](const GuestPool& a, const GuestPool& b) { return a.lo < b.lo; });
+    std::sort(next.begin(), next.end(), [](const GuestPool& a, const GuestPool& b) { return a.lo != b.lo ? a.lo < b.lo : a.hi < b.hi; });
+    GuestPool::link(next);   // (longshot: the lookups' way past a short pool inside a long one)
     {   // (longshot) a line for each pool that came outside the page table's windows, the first 30 of them
         std::lock_guard ck(page_census_mu);
         for (const std::string& line : page_census.refresh(next)) logf("%s", line.c_str());
@@ -1303,6 +1347,9 @@ void destroy_buffer_later(VkBuffer buffer, VmaAllocation alloc) {
     cap_gone_cv.notify_one();
 }
 void cap_buf_free(VkBuffer buffer, VmaAllocation alloc, void* map, uint64_t size, bool from_worker = false) {
+    std::array<FreeBuf, 12> displaced;
+    size_t displaced_n = 0;
+    bool kept = false;
     {
         std::lock_guard lk(cap_free_mu);
         if (from_worker && cap_shutting_down.load()) return;
@@ -1310,13 +1357,43 @@ void cap_buf_free(VkBuffer buffer, VmaAllocation alloc, void* map, uint64_t size
         const uint64_t limit = std::min<uint64_t>(cap_spare_max(), (pressure ? 32ull : 768ull) << 20);
         const uint64_t pending = cap_reserved_bytes - (from_worker ? size : 0);
         const int workers = cap_prewarm_busy - (from_worker ? 1 : 0);
+        // Completed submissions must be able to change the spare pool's size mix.
+        // Otherwise twelve small spares (or cold large ones filling the byte limit)
+        // reject every return of a newly needed class: it is allocated every submit.
+        // Duplicate size classes are displaced first, oldest-returned on a tie.
+        // Count the incoming buffer too: it can replace its own class's last spare.
+        // Reservations stay promised to workers;
+        // speculative prewarming never displaces a buffer a real submission returned.
+        if (!from_worker && size <= (256ull << 20) && workers < 12 &&
+            pending <= limit && size <= limit - pending) {
+            while (!cap_free.empty() && (cap_free.size() + workers >= 12 ||
+                                        cap_free_bytes > limit - pending - size)) {
+                size_t victim = 0, most = 0;
+                for (size_t i = 0; i < cap_free.size(); ++i) {
+                    const uint64_t cls = cap_free[i].size;
+                    size_t copies = cls == size;
+                    for (const FreeBuf& f : cap_free) copies += f.size == cls;
+                    if (copies > most) victim = i, most = copies;
+                }
+                displaced[displaced_n++] = cap_free[victim];
+                cap_free_bytes -= cap_free[victim].size;
+                cap_free.erase(cap_free.begin() + (ptrdiff_t)victim);
+            }
+        }
         if (!(from_worker && pressure) && cap_free.size() + workers < 12 && size <= (256ull << 20) &&
             cap_free_bytes + size + pending <= limit) {
             cap_free.push_back({buffer, alloc, map, size});
             cap_free_bytes += size;
-            return;
+            kept = true;
         }
     }
+    // Even the synchronous kill-switch path must not destroy under cap_free_mu.
+    for (size_t i = 0; i < displaced_n; ++i) {
+        const FreeBuf& f = displaced[i];
+        if (cap_free_async_on() && !cap_shutting_down.load()) destroy_buffer_later(f.buffer, f.alloc);
+        else destroy_buffer(f.buffer, f.alloc);
+    }
+    if (kept) return;
     if (cap_free_async_on() && !cap_shutting_down.load()) return destroy_buffer_later(buffer, alloc);
     destroy_buffer(buffer, alloc);
 }
@@ -1511,7 +1588,9 @@ void refresh_pool_ranges_locked() {   // (cap_ranges_mu held)
     initialized = true;
     pool_cap_gen = g, pool_cap_built = captures_made;
     static std::vector<std::array<uint64_t, 2>> list(8192);
-    const int n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size());
+    int n;   // (longshot: a full list left the highest pools out, so it is asked again, twice as long)
+    while ((n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size())) == (int)list.size())
+        list.resize(list.size() * 2);
     std::vector<std::pair<uint64_t, uint64_t>> v;
     std::unordered_map<uint64_t, uint64_t> seen;
     v.reserve((size_t)std::max(n, 0));
@@ -1645,11 +1724,9 @@ void memory_note_texture_upload(uint64_t guest, uint64_t size) {
     uint64_t lo, hi;
     {   // (the pool it is in, when that is at most 256 MB; else the 2 MB regions it spans)
         std::lock_guard lk(pools_mu);
-        auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest,
-                                   [](uint64_t g, const GuestPool& p) { return g < p.lo; });
-        if (it != guest_pools.begin() && guest >= std::prev(it)->lo && guest + size <= std::prev(it)->hi &&
-            std::prev(it)->hi - std::prev(it)->lo <= (256ull << 20)) {
-            lo = std::prev(it)->lo, hi = std::prev(it)->hi;
+        const long at = GuestPool::holding(guest_pools, guest, size);
+        if (at >= 0 && guest_pools[at].hi - guest_pools[at].lo <= (256ull << 20)) {
+            lo = guest_pools[at].lo, hi = guest_pools[at].hi;
         } else {
             lo = guest & ~((2ull << 20) - 1), hi = (guest + size + (2ull << 20) - 1) & ~((2ull << 20) - 1);
         }
@@ -1947,9 +2024,79 @@ WbPages wb_direct;
 PageMarks<kPages, kChunkPages> wb_ever;
 // (RX_VK_LOG_RB_WRITERS, diagnostics: set once it is on) each range noted, to rb_page_note (below, with the writers it keeps)
 void (*wb_writers_hook)(uint64_t lo, uint64_t hi, uint64_t value, uint64_t part) = nullptr;
+// (longshot) The bytes a write-back covers on a page it covers only in part, for a CPU read's wait (memory_writeback_value).
+// OoT keeps its culling tables double-buffered, two slots back to back of 0x9b040, 0x44b040, 0x8b040 and 0x1b580 bytes,
+// none a whole number of pages: the slots' seam is one page. The GPU's write of this frame's slot noted that page with the
+// current part, and the CPU's read of the other slot, last frame's and long written, waited for it: in the Market at 4K,
+// ~10,700 reads of each table (5,400 of 0x1b580) each waited, not one byte changed by the wait, 1-8 ms where the GPU ran
+// behind, the game's job threads stopped meanwhile.
+// Only a read's first and last page can name a note that wrote none of its bytes: every page between lies wholly inside
+// it. So a page that its last note covered only in part keeps that note's bytes (wb_ext: lo | hi << 32; 0, the whole page)
+// and what the page held before it (wb_rest_v / wb_rest_p, the rest), beside wb_pages and wb_parts as they are. What holds
+// for every page: the bytes [lo, hi) were last written by the note in wb_pages / wb_parts, every other byte by a note no
+// later than the rest, and the rest is a state the page's wb_pages / wb_parts once held. A new note over the whole page
+// clears its extent; one whose bytes take in all the last note's keeps the rest (the bytes it leaves were outside that
+// note already); any other one makes the page's present state the rest. Nothing compares which note is newer, so notes in
+// one part or with one value are no case of their own. A read that covers its first or last page only in part takes the
+// last note if it touches its bytes and the rest if it touches others; every other page as before.
+// RX_VK_WB_SPANS=0: the page rule only.
+bool wb_spans_on() {
+    static const bool on = env_on_or("RX_VK_WB_SPANS", 1);
+    return on;
+}
+WbPages wb_ext;                  // (lo | hi << 32 of the page's last note when it covered the page in part; 0: the whole page)
+WbPages wb_rest_v, wb_rest_p;    // (the page's value and part before that note: its other bytes' newest at most)
+/// A note over [lo, hi) of page p only, before the page takes its value
+void wb_edge_note(uint64_t p, uint32_t lo, uint32_t hi) {
+    const uint64_t old = wb_ext.get(p);
+    if (!old || lo > (uint32_t)old || (uint32_t)(old >> 32) > hi) {   // (not all the last note's bytes written again)
+        const uint64_t rv = wb_pages.get(p);
+        wb_rest_v.set(p, rv), wb_rest_p.set(p, rv ? wb_parts.get(p) : 0);
+    }
+    wb_ext.set(p, lo | (uint64_t)hi << 32);
+}
+/// Pages [fl, fh) written whole: their extents cleared (in the chunks that exist)
+void wb_full_pages(uint64_t fl, uint64_t fh) {
+    if (wb_ext.empty()) return;
+    for (uint64_t p = fl; p < fh && p < kPages;) {
+        auto& c = wb_ext.chunks[p / kChunkPages];
+        const uint64_t end = std::min<uint64_t>(fh, (p / kChunkPages + 1) * kChunkPages);
+        if (c) std::fill(c.get() + p % kChunkPages, c.get() + p % kChunkPages + (end - p), 0ull);
+        p = end;
+    }
+}
+/// A read of bytes [ra, rb) of page p, by its extent: false, the page's last note covered it whole (by the page, as before)
+template <class F> bool wb_edge_take(uint64_t p, uint32_t ra, uint32_t rb, F&& take, bool* ever) {
+    const uint64_t x = wb_ext.get(p);
+    if (!x) return false;
+    const uint32_t lo = (uint32_t)x, hi = (uint32_t)(x >> 32);
+    const uint64_t pv = wb_pages.get(p);
+    if (pv && ever) *ever = true;
+    const uint64_t pp = pv ? wb_parts.get(p) : 0;
+    if (ra < hi && lo < rb) take(pv, pp);   // (the read touches the last note's bytes)
+    if (ra < lo || hi < rb) {               // (and others: the rest)
+        // (a rest written in place by the submission that then wrote the page back by part waits for that part, as the
+        // page rule would: never longer than before)
+        const uint64_t rv = wb_rest_v.get(p), rp = wb_rest_p.get(p);
+        take(rv, !rp && rv == pv ? pp : rp);
+    }
+    return true;
+}
 void wb_pages_note(uint64_t guest_lo, uint64_t guest_hi, uint64_t value, uint64_t part) {
     if (!value || guest_hi <= guest_lo) return;
     std::lock_guard lk(wb_pages_mu);
+    if (wb_spans_on()) {   // (before the pages' values: what a page held is its rest)
+        constexpr uint64_t kBytes = 1ull << kPageShift;
+        const uint64_t first = guest_lo >> kPageShift, last = (guest_hi - 1) >> kPageShift;
+        const uint32_t a = (uint32_t)(guest_lo & (kBytes - 1)), b = (uint32_t)(((guest_hi - 1) & (kBytes - 1)) + 1);
+        wb_full_pages(first + (a != 0), last + 1 - (b != kBytes));
+        if (first == last) {
+            if ((a || b != kBytes) && first < kPages) wb_edge_note(first, a, b);
+        } else {
+            if (a && first < kPages) wb_edge_note(first, a, (uint32_t)kBytes);
+            if (b != kBytes && last < kPages) wb_edge_note(last, 0, b);
+        }
+    }
     wb_ever.mark(guest_lo >> kPageShift, (guest_hi - 1) >> kPageShift);
     for (uint64_t p = guest_lo >> kPageShift; p <= (guest_hi - 1) >> kPageShift; p++) {
         wb_pages.set(p, value);
@@ -1976,22 +2123,38 @@ uint64_t memory_writeback_value(uint64_t guest, uint64_t size, bool* ever, uint6
     std::lock_guard lk(wb_pages_mu);
     if (wb_pages.empty()) return 0;
     const uint64_t first = guest >> kPageShift, last = (guest + size - 1) >> kPageShift;
-    v = wb_pages.max_in(first, last, ever);
-    if (v && (part || whole)) {
-        uint64_t newest = 0, in_place = 0;
-        for (uint64_t p = first; p <= last && p < kPages;) {
-            if (!wb_pages.chunks[p / kChunkPages]) {   // (a chunk never made: none of its pages, as max_in)
-                p = (p / kChunkPages + 1) * kChunkPages;
-                continue;
-            }
-            const uint64_t pv = wb_pages.get(p), pp = pv ? wb_parts.get(p) : 0;
-            if (pp) newest = std::max(newest, pp);
-            else if (pv) in_place = std::max(in_place, pv);
-            p++;
-        }
-        if (part) *part = newest;
-        if (whole) *whole = in_place;
+    uint64_t newest = 0, in_place = 0;
+    const auto take = [&](uint64_t pv, uint64_t pp) {
+        v = std::max(v, pv);
+        if (pp) newest = std::max(newest, pp);
+        else if (pv) in_place = std::max(in_place, pv);
+    };
+    uint64_t lo = first, hi = last;   // (the pages taken by the page, inclusive)
+    if (wb_spans_on() && !wb_ext.empty()) {   // (the first and last page, where the read covers them in part: by extent)
+        constexpr uint64_t kBytes = 1ull << kPageShift;
+        const uint32_t a = (uint32_t)(guest & (kBytes - 1)), b = (uint32_t)(((guest + size - 1) & (kBytes - 1)) + 1);
+        if ((a || (first == last && b != kBytes)) && first < kPages &&
+            wb_edge_take(first, a, first == last ? b : (uint32_t)kBytes, take, ever))
+            lo++;
+        if (first != last && b != kBytes && last < kPages && wb_edge_take(last, 0, b, take, ever)) hi--;
     }
+    if (lo <= hi) {
+        const uint64_t pv = wb_pages.max_in(lo, hi, ever);
+        v = std::max(v, pv);
+        if (pv && (part || whole)) {
+            for (uint64_t p = lo; p <= hi && p < kPages;) {
+                if (!wb_pages.chunks[p / kChunkPages]) {   // (a chunk never made: none of its pages, as max_in)
+                    p = (p / kChunkPages + 1) * kChunkPages;
+                    continue;
+                }
+                const uint64_t pv2 = wb_pages.get(p), pp = pv2 ? wb_parts.get(p) : 0;
+                take(pv2, pp);
+                p++;
+            }
+        }
+    }
+    if (part) *part = newest;
+    if (whole) *whole = in_place;
     return v;
 }
 
@@ -3793,10 +3956,7 @@ void bg_drain() {
 void prefetch_chunks(uint64_t lo, uint64_t hi, uint64_t chunk) {
     static const int n = getenv("RX_VK_PREFETCH_CHUNKS") ? std::max(0, atoi(getenv("RX_VK_PREFETCH_CHUNKS"))) : 0;
     if (n <= 0 || !chunk || !dev.external_memory_host || hi <= lo) return;
-    auto in_game_pool = [](uint64_t a, uint64_t b) {
-        auto g = std::lower_bound(guest_pools.begin(), guest_pools.end(), b, [](const GuestPool& p, uint64_t v) { return p.lo < v; });
-        return g != guest_pools.begin() && std::prev(g)->hi > a;
-    };
+    auto in_game_pool = [](uint64_t a, uint64_t b) { return GuestPool::overlapping(guest_pools, a, b); };
     auto imported_over = [](uint64_t a, uint64_t b) {
         for (auto o = imported.lower_bound(b); o != imported.begin();) {
             --o;
@@ -3874,11 +4034,9 @@ void span_game_pools(uint64_t& lo, uint64_t& hi, uint64_t chunk) {
 Pool* pool_lookup(uint64_t guest, uint64_t size) {
     if (guest_pools.empty()) return nullptr;
     bg_drain();
-    auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest,
-                               [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it == guest_pools.begin()) return nullptr;
-    --it;
-    if (guest < it->lo || guest >= it->hi || !size || size > it->hi - guest) return nullptr;
+    const long held = GuestPool::holding(guest_pools, guest, size);   // (the game pool holding the range)
+    if (held < 0) return nullptr;
+    const auto it = guest_pools.begin() + held;
     const uint64_t chunk = import_chunk();
     const GuestPool range = chunk ? GuestPool{guest, guest + size} : *it;
     auto covering = [&]() {   // (the import holding the whole range: the last one starting at or below it, or one further down)
@@ -4054,10 +4212,7 @@ int64_t st_async_sent, st_async_copies;
 bool import_in_background(uint64_t guest, uint64_t size) {
     if (guest_pools.empty() || !size || !dev.external_memory_host) return false;
     bg_drain();
-    auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it == guest_pools.begin()) return false;
-    --it;
-    if (guest < it->lo || guest >= it->hi || size > it->hi - guest) return false;
+    if (GuestPool::holding(guest_pools, guest, size) < 0) return false;
     const uint64_t chunk = import_chunk();
     if (!chunk || guest + size > UINT64_MAX - chunk) return false;
     for (auto c = imported.upper_bound(guest); c != imported.begin();) {   // (covered: by the last one at or below it, or further down)
@@ -4267,6 +4422,9 @@ double st_sparse_bind_ms = 0;
 VkSemaphore sparse_tl = VK_NULL_HANDLE;
 std::atomic<uint64_t> sparse_tl_value{0};   // (the latest value a bind signals; written under dev.present_mu)
 std::deque<std::pair<uint64_t, std::vector<VmaAllocation>>> sparse_frees;   // (unbound memory, freed once the count passes)
+// (longshot, #1622) The sparse mirrors' block, the largest sparse_fill has seen (alignments are powers of two: every
+// mirror's block divides it): sparse_bind_infos cuts RADV's unbinds on its edges
+VkDeviceSize sparse_unbind_block = 0;
 uint64_t sparse_tl_done() {
     uint64_t v = 0;
     if (sparse_tl) vkGetSemaphoreCounterValue(dev.device, sparse_tl, &v);
@@ -4279,29 +4437,51 @@ bool sparse_bind_infos(std::vector<VkSparseBufferMemoryBindInfo> infos, uint64_t
     const auto t0 = std::chrono::steady_clock::now();
     // The driver accepts a contiguous range in one VkDeviceMemory. Keep the original
     // per-block lists for the caller's rollback and eventual independent unbinds.
+    // (longshot, #1622) On RADV an unbind goes in ranges of at most `most`. RADV over the kernel's GEM_VA2 (SteamOS 3.10's
+    // Mesa 26.2.0-devel) maps a sparse-resident buffer's unbound blocks from its 8 MiB zeroed buffer in chunks, each
+    // chunk's mapping as long as the whole unbind, and the kernel refuses one past that buffer's end (EINVAL): the device
+    // was lost at the first mirror given back, a run of 20 MB. RADV also joins an info's consecutive binds that meet
+    // (radv_sparse_buffer_bind_memory), unbinds included, so each piece of a cut unbind goes in an info of its own. A cut
+    // falls on a block's edge: the whole blocks within 8 MiB, or one block when a block is larger. Another driver: most 0,
+    // its ranges as before
+    const VkDeviceSize unit = std::max<VkDeviceSize>(sparse_unbind_block, 1);
+    const VkDeviceSize most = dev.driver_id == VK_DRIVER_ID_MESA_RADV ? std::max<VkDeviceSize>(unit, (VkDeviceSize(8) << 20) / unit * unit) : 0;
+    const VkDeviceSize cap = most ? most : ~VkDeviceSize(0);
     size_t capacity = 0;
     for (const auto& info : infos)
-        if (info.bindCount > 1) capacity += info.bindCount;
-    std::vector<VkSparseMemoryBind> ranges;
-    ranges.reserve(capacity);   // the pointers installed in earlier infos must stay valid
-    for (auto& info : infos) {
-        if (info.bindCount < 2) continue;
-        const size_t first = ranges.size();
         for (uint32_t i = 0; i < info.bindCount; ++i) {
             const auto& b = info.pBinds[i];
+            capacity += b.memory || !most ? 1 : std::max<size_t>(1, (size_t)((b.size + most - 1) / most));
+        }
+    std::vector<VkSparseMemoryBind> ranges;
+    ranges.reserve(capacity);   // the pointers installed in the infos below must stay valid
+    std::vector<VkSparseBufferMemoryBindInfo> cut;
+    for (const auto& info : infos) {
+        const size_t first = ranges.size();
+        for (uint32_t i = 0; i < info.bindCount; ++i) {
+            VkSparseMemoryBind b = info.pBinds[i];
             if (ranges.size() > first) {
                 auto& last = ranges.back();
                 if (last.resourceOffset + last.size == b.resourceOffset && last.memory == b.memory &&
                     last.flags == b.flags && (!b.memory || last.memoryOffset + last.size == b.memoryOffset)) {
-                    last.size += b.size;
-                    continue;
+                    const VkDeviceSize take = b.memory ? b.size : std::min(b.size, cap - std::min(last.size, cap));
+                    last.size += take;
+                    b.resourceOffset += take, b.size -= take;
+                    if (!b.size) continue;
                 }
             }
+            for (; !b.memory && b.size > cap; b.resourceOffset += cap, b.size -= cap)
+                ranges.push_back({b.resourceOffset, cap, VK_NULL_HANDLE, 0, b.flags});
             ranges.push_back(b);
         }
-        info.bindCount = (uint32_t)(ranges.size() - first);
-        info.pBinds = ranges.data() + first;
+        for (size_t k = first; k < ranges.size(); ++k) {   // (a new info where an unbind meets the unbind before it)
+            const bool meets = most && k > first && !ranges[k].memory && !ranges[k - 1].memory &&
+                               ranges[k - 1].resourceOffset + ranges[k - 1].size == ranges[k].resourceOffset;
+            if (k == first || meets) cut.push_back({info.buffer, 0, ranges.data() + k});
+            cut.back().bindCount++;
+        }
     }
+    infos = std::move(cut);
     VkResult res;
     uint64_t next = 0;
     {   // (as the sparse textures' and the dma-buf pools' binds, on the queue under its lock. The blocks bound are reached by no
@@ -4383,6 +4563,7 @@ bool sparse_fill(Pool& p, VkBuffer buffer, const VkMemoryRequirements& req, cons
     }
     p.sparse = true;
     p.sparse_block_bytes = req.alignment, p.sparse_size = req.size, p.sparse_types = req.memoryTypeBits;
+    sparse_unbind_block = std::max<VkDeviceSize>(sparse_unbind_block, req.alignment);
     p.has.assign(nb, 0);
     p.wanted.assign(nb, 0);
     p.block_dead_since.assign(nb, 0);
@@ -5104,11 +5285,9 @@ void publish_cap_ranges() {
 // bare entries stopped there, the grass's programs read their records 12-18 MB further on as 0 and culled every blade
 static bool game_pool_of(uint64_t gpu, uint64_t& lo, uint64_t& hi) {   // (pools_mu held)
     if (gpu >= (1ull << 40) || guest_pools.empty()) return false;
-    auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), gpu, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it == guest_pools.begin()) return false;
-    --it;
-    if (gpu < it->lo || gpu >= it->hi) return false;
-    lo = it->lo, hi = it->hi;
+    const long at = GuestPool::holding(guest_pools, gpu, 1);
+    if (at < 0) return false;
+    lo = guest_pools[at].lo, hi = guest_pools[at].hi;
     return true;
 }
 /// True when gpu sits in [lo, hi) and that span was cached from the guest-pool table this generation still is.
@@ -5167,13 +5346,13 @@ uint64_t gpu_pool_piece(uint64_t gpu, uint64_t n, bool& in_pool) {
     }
     if (!n) return 0;
     std::lock_guard lk(pools_mu);
-    // (pool_lookup's pool: the last one starting at or below guest)
-    const auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it != guest_pools.begin() && guest < (it - 1)->hi) {
+    // (pool_lookup's pool, GuestPool::holding: a piece up to its end is held by it, so the lookup finds that same pool for it)
+    if (const long at = GuestPool::holding(guest_pools, guest, 1); at >= 0) {
         in_pool = true;
-        return std::min(n, (it - 1)->hi - guest);
+        return std::min(n, guest_pools[at].hi - guest);
     }
-    return it == guest_pools.end() ? n : std::min(n, it->lo - guest);
+    const auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
+    return it == guest_pools.end() ? n : std::min(n, it->lo - guest);   // (no pool: up to the next one's start)
 }
 
 // (pools leaving, a mirror made, or the next submission: a remembered read binding is looked up again)
