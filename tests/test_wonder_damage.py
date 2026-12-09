@@ -126,6 +126,195 @@ class Rules(unittest.TestCase):
             self.assertEqual(subprocess.check_output([str(exe)], text=True).strip(), 'ok')
 
 
+# host/wonder_damage.c itself over a made-up guest memory: what a pickup does to the player and to the reserve
+HOS_H = r'''
+#include <stdint.h>
+#include <stdarg.h>
+#include <string.h>
+typedef struct { int unused; } Ctx;
+static uint8_t mem[0x20000];
+#define GP(a) (mem + (a))
+static uint64_t recomp_load8(Ctx *c, uint64_t a) { (void)c; return mem[a]; }
+static uint64_t recomp_load16(Ctx *c, uint64_t a) { uint16_t v; (void)c; memcpy(&v, mem + a, 2); return v; }
+static uint64_t recomp_load32(Ctx *c, uint64_t a) { uint32_t v; (void)c; memcpy(&v, mem + a, 4); return v; }
+static uint64_t recomp_load64(Ctx *c, uint64_t a) { uint64_t v; (void)c; memcpy(&v, mem + a, 8); return v; }
+static void recomp_store8(Ctx *c, uint64_t a, uint64_t v) { (void)c; mem[a] = (uint8_t)v; }
+static void recomp_store16(Ctx *c, uint64_t a, uint64_t v) { uint16_t w = (uint16_t)v; (void)c; memcpy(mem + a, &w, 2); }
+static void recomp_store32(Ctx *c, uint64_t a, uint64_t v) { uint32_t w = (uint32_t)v; (void)c; memcpy(mem + a, &w, 4); }
+static void hos_log(const char *text, ...) { (void)text; }
+'''
+
+PICKUPS = r'''
+#include "wonder_damage.c"
+#include <assert.h>
+#include <stdio.h>
+
+static int option, online;
+int rx_option(int id, int otherwise) { return id == HOS_OPT_WONDER_PLAYER_DAMAGE ? option : otherwise; }
+int hos_wonder_online_now(void) { return online; }
+volatile uint64_t hos_step_info_addr;
+static Ctx ctx;
+
+static void put32(uint64_t a, uint32_t v) { recomp_store32(&ctx, a, v); }
+static void put64(uint64_t a, uint64_t v) { memcpy(mem + a, &v, 8); }
+
+/* player n of a character type: actor, component list, PlayerComponent, and the two receivers' own objects */
+static uint64_t actor_of(int n) { return 0x1000 + 0x1000 * (uint64_t)n; }
+static uint64_t node_of(int n) { return actor_of(n) + 0xa00; }
+static uint64_t state_of(int n) { return actor_of(n) + 0xb00; }
+static void player(int n, uint32_t type) {
+    const uint64_t actor = actor_of(n), list = actor + 0x400, component = actor + 0x700;
+    put32(actor + 0x208, 0x40), put64(actor + 0x210, list), put64(list + 0x24 * 8, component);
+    put32(component + 0xc8, n), put32(component + 0xd0, type);
+    put64(node_of(n) + 8, actor + 0xa40), put64(actor + 0xa48, actor + 0x500), put64(actor + 0x6f0, actor);
+    put64(state_of(n) + 0x10, actor);
+}
+
+/* an item's node, context and actor, and its message with IsEnableItemStock set: the sender's id. The actor's own +0x138
+   is not the name */
+enum { ITEM = 0x10000, ITEM_NODE = 0x12000, ITEM_AI = 0x12100, ITEM_CONTEXT = 0x13000, MESSAGE = 0x11000, ENVELOPE = 0x11100 };
+static uint32_t item_sends(const char *name, uint32_t id) {
+    strcpy((char *)mem + ITEM + 0x600, name);
+    put64(ITEM_NODE + 8, ITEM_AI), put64(ITEM_AI + 8, ITEM_CONTEXT);
+    put64(ITEM_CONTEXT + 0x138, ITEM + 0x600), put64(ITEM_CONTEXT + 0x1f0, ITEM);
+    put64(ITEM + 0x138, 0), put32(ITEM + 0x388, id);
+    mem[MESSAGE + 0x59] = 1;
+    hos_wonder_item_send(&ctx, ITEM_NODE);
+    return id;
+}
+
+/* the game's part after the hook: the reserve is written only when the message allows it */
+static const char *reserve;
+static void receive(int n, int state, uint32_t id, const char *item) {
+    if (state) {
+        put32(ENVELOPE, id), put64(ENVELOPE + 0x10, MESSAGE);
+        hos_wonder_pickup_state(&ctx, state_of(n), ENVELOPE);
+    } else
+        hos_wonder_pickup_node(&ctx, node_of(n), id, MESSAGE);
+    if (mem[MESSAGE + 0x59]) reserve = item;
+}
+static void pick(int n, int state, const char *item) {
+    static uint32_t id = 500;
+    receive(n, state, item_sends(item, ++id), item);
+}
+
+static void hurt(int n) { wd_players[n].hurt = 1; }
+static int is_hurt(int n) { return wd_players[n].hurt; }
+
+int main(void) {
+    static const uint32_t types[] = {7, 8, 9, 10, 11};   /* Nabbit and the four Yoshis */
+    static const char *const heals[] = {"ItemKinoko", "ItemKinokoKoopaJr", "ItemFireFlower", "ItemElephantSuit",
+                                        "ItemElephantSuitKoopa", "ItemKoopalingsElephantSuit", "ItemDrillSuit",
+                                        "ItemAwaFlower", "ItemAwaFlowerKoopa", "ItemFlowerPlayerFlower",
+                                        "ItemKoopalingsFlowerPot"};
+    for (unsigned t = 0; t < 5; t++)
+        for (int state = 0; state < 2; state++) {
+            player(0, types[t]);
+            option = WD_TWO_HITS, online = 0;
+            for (unsigned i = 0; i < sizeof heals / sizeof *heals; i++) {   /* hurt + fresh pickup, empty reserve */
+                hurt(0), reserve = NULL;
+                pick(0, state, heals[i]);
+                assert(!is_hurt(0) && !reserve);
+            }
+            hurt(0), reserve = "ItemDrillSuit";   /* hurt, with something in the reserve already: untouched */
+            pick(0, state, "ItemFireFlower");
+            assert(!is_hurt(0) && !strcmp(reserve, "ItemDrillSuit"));
+
+            reserve = NULL;   /* full health: the game stores it */
+            pick(0, state, "ItemFireFlower");
+            assert(!is_hurt(0) && !strcmp(reserve, "ItemFireFlower"));
+
+            hurt(0), reserve = NULL;   /* that one taken out again: heals once and does not go back */
+            pick(0, state, "ItemFireFlower");
+            assert(!is_hurt(0) && !reserve);
+
+            hurt(0);   /* what does not heal keeps the game's behaviour */
+            pick(0, state, "ItemSuperStar");
+            assert(is_hurt(0) && !strcmp(reserve, "ItemSuperStar"));
+            reserve = NULL;   /* (and so does a message no item sent) */
+            mem[MESSAGE + 0x59] = 1;
+            receive(0, state, 77, "ItemKinoko");
+            assert(is_hurt(0) && reserve);
+
+            for (int off = 0; off < 3; off++) {   /* one hit, cheat off, online */
+                option = off == 0 ? WD_ONE_HIT : off == 1 ? WD_OFF : WD_TWO_HITS, online = off == 2;
+                hurt(0), reserve = NULL;
+                pick(0, state, "ItemKinoko");
+                assert(reserve && mem[MESSAGE + 0x59] == 1);
+            }
+        }
+    option = WD_TWO_HITS, online = 0;
+    memset(wd_players, 0, sizeof wd_players);
+
+    for (uint32_t type = 0; type < 16; type++) {   /* every other character, whatever is left of an earlier state */
+        if (wd_character(type)) continue;
+        player(0, type), hurt(0), reserve = NULL;
+        pick(0, 0, "ItemKinoko");
+        assert(reserve);
+    }
+
+    player(0, 8), player(1, 7);   /* local multiplayer: the picker's own health decides */
+    memset(wd_players, 0, sizeof wd_players);
+    hurt(0), reserve = NULL;
+    pick(1, 0, "ItemKinoko");
+    assert(is_hurt(0) && reserve);
+    reserve = NULL;
+    pick(0, 0, "ItemKinoko");
+    assert(!is_hurt(0) && !reserve);
+
+    hurt(0), reserve = NULL;   /* both receivers see one message: the second does not give the reserve back */
+    uint32_t id = item_sends("ItemKinoko", 900);
+    receive(0, 0, id, "ItemKinoko");
+    receive(0, 1, id, "ItemKinoko");
+    assert(!reserve);
+
+    for (uint32_t form = 0; form < 16; form++) {   /* out of the reserve: a bubble, known by the form it gives */
+        const int power = form == 1 || form == 2 || form == 3 || form == 4 || form == 6 || form == 9;
+        hurt(0), reserve = NULL;
+        put32(MESSAGE + 0x20, form);
+        pick(0, 0, "ItemBalloon");
+        assert(is_hurt(0) == !power && (reserve == NULL) == power);
+        wd_players[0].hurt = 0, reserve = NULL;   /* (at full health any bubble is the game's own) */
+        pick(0, 0, "ItemBalloon");
+        assert(reserve);
+    }
+    hurt(0), reserve = NULL;   /* the form counts for bubbles only */
+    put32(MESSAGE + 0x20, 1);
+    pick(0, 0, "ItemSuperStar");
+    assert(is_hurt(0) && reserve);
+
+    hurt(0), reserve = NULL;   /* many other items sent meanwhile do not lose the one being picked up */
+    id = item_sends("ItemKinoko", 901);
+    for (uint32_t i = 0; i < WD_SENDS - 1; i++) item_sends("ItemSuperStar", 2000 + i);
+    mem[MESSAGE + 0x59] = 1;
+    receive(0, 0, id, "ItemKinoko");
+    assert(!is_hurt(0) && !reserve);
+    puts("ok");
+    return 0;
+}
+'''
+
+
+class Pickups(unittest.TestCase):
+    def test_healing_and_the_reserve(self):
+        cc = os.environ.get('CC') or shutil.which('clang') or shutil.which('gcc')
+        if not cc:
+            self.skipTest('no C compiler')
+        with tempfile.TemporaryDirectory() as tmp:
+            host, vk = Path(tmp) / 'host', Path(tmp) / 'gpu' / 'vk'
+            host.mkdir(), vk.mkdir(parents=True)
+            for name in ('wonder_damage.c', 'wonder_damage.h'):
+                shutil.copy(ROOT / 'host' / name, host / name)
+            (host / 'hos.h').write_text(HOS_H, encoding='utf-8')
+            (vk / 'vk_api.h').write_text('enum { HOS_OPT_WONDER_PLAYER_DAMAGE = 902 };\n', encoding='utf-8')
+            source, exe = host / 'pickups.c', Path(tmp) / 'pickups.exe'
+            source.write_text(PICKUPS, encoding='utf-8')
+            posix = [] if os.name == 'nt' else ['-I', str(ROOT / 'host' / 'posix'), '-I', str(ROOT / 'host')]
+            subprocess.run([cc, '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-function', *posix, str(source),
+                            '-o', str(exe)], check=True)
+            self.assertEqual(subprocess.check_output([str(exe)], text=True).strip(), 'ok')
+
+
 def lifted():
     """The patched functions' shape, as the lift writes them."""
     out = '#include "a64.h"\n'
@@ -141,7 +330,10 @@ class LiftPatch(unittest.TestCase):
         self.assertEqual(out.count('    hos_wonder_damage_tick(c, '), 1)
         self.assertEqual(out.count('    hos_wonder_damage_hit(c, c->x[19]);\n'), 2)
         self.assertEqual(out.count('    hos_wonder_damage_reset(c, c->x[0]);\n'), 1)
-        self.assertEqual(out.count('    hos_wonder_item_get(c, c->x[0]);\n'), 1)
+        self.assertEqual(out.count('    hos_wonder_item_send(c, c->x[0]);\n'), 2)
+        # a pickup is seen before the receiver gets to the reserve
+        self.assertIn('L_809d85e4:;\n    hos_wonder_pickup_node(c, c->x[19], (uint32_t)c->x[25], c->x[20]);\n', out)
+        self.assertIn('L_80dd8428:;\n    hos_wonder_pickup_state(c, c->x[19], c->x[20]);\n', out)
         self.assertEqual(out.count(P.WONDER_DAMAGE_DECL), 1)
         # the hit is looked at before the game reads its cost
         self.assertIn('L_80435918:;\n    hos_wonder_damage_hit(c, c->x[19]);\n' + P.WONDER_DAMAGE_COST, out)

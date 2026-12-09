@@ -684,14 +684,20 @@ def patch_wonder_step_info(s):
 # (Wonder) The Cheats tab's Yoshi & Nabbit damage (host/wonder_damage.c). The damage reaction component applies a pending
 # hit in two places, its update f_80434490 and f_80d244f0 (a hit applied at once): both load the cost (+0x90), take it from
 # the health (+0x38) and act on the reaction. The host sees the hit just before that. f_80434490's entry is its per-frame
-# tick, f_80436180 the component's reset to full health, f_804f6a60 an item's "a player got me" check.
+# tick, f_80436180 the component's reset to full health. f_81566500 and f_816236a0 are the item nodes that send "you got me" to a player;
+# f_809d84f0 and f_80dd8350 receive it (after the first one's refusals) and then write the item reserve.
 WONDER_DAMAGE_COST = ("    { uint64_t _r = (uint64_t)(int64_t)(int16_t)recomp_load16(c,c->x[19] + 144); "
                       "_r &= 0xFFFFFFFFULL; c->x[8] = _r; }\n")
 WONDER_DAMAGE_RESET_SIG = ("    c->x[8]=recomp_load16(c,c->x[0] + 60);\n"
                            "    { uint64_t _r = ((uint64_t)0 | ((c->x[0]) << 0)); c->x[19] = _r; }\n"
                            "    recomp_store16(c,c->x[0] + 56,c->x[8]);\n")
-WONDER_DAMAGE_ITEM_SIG = ("    c->x[8]=recomp_load8(c,c->x[0] + 64);\n"
-                          "if (((c->x[8] >> 0) & 1)) { goto L_804f6a9c; }\n")
+WONDER_DAMAGE_SEND_SIG = ("    { uint64_t _r = ((uint64_t)0 | ((c->x[1]) << 0)); c->x[20] = _r; }\n"
+                          "    { uint64_t _r = ((uint64_t)0 | ((c->x[0]) << 0)); c->x[19] = _r; }\n")
+WONDER_DAMAGE_PUT_SIG = "    c->x[8]=recomp_load64(c,c->x[0] + 56);\n"
+WONDER_DAMAGE_NODE_SIG = ("L_809d85e4:;\n"
+                          "    { uint64_t _a=c->x[31], _b=40ULL; uint64_t _r=_a+_b; c->x[22]=_r; }\n")
+WONDER_DAMAGE_STATE_SIG = ("L_80dd8428:;\n"
+                           "    c->x[25]=g_module_base + 0x80dd8000ULL + (int64_t)46505984;\n")
 # (function, the label the call goes after (None: the function's start), the code that must be there, the call)
 WONDER_DAMAGE_SITES = (
     (0x80434490, None, "L_80435918:;\n" + WONDER_DAMAGE_COST,
@@ -699,12 +705,18 @@ WONDER_DAMAGE_SITES = (
     (0x80434490, "L_80435918:;\n", "L_80435918:;\n" + WONDER_DAMAGE_COST, "hos_wonder_damage_hit(c, c->x[19]);"),
     (0x80d244f0, "L_80d246b0:;\n", "L_80d246b0:;\n" + WONDER_DAMAGE_COST, "hos_wonder_damage_hit(c, c->x[19]);"),
     (0x80436180, None, WONDER_DAMAGE_RESET_SIG, "hos_wonder_damage_reset(c, c->x[0]);"),
-    (0x804f6a60, None, WONDER_DAMAGE_ITEM_SIG, "hos_wonder_item_get(c, c->x[0]);"),
+    (0x81566500, None, WONDER_DAMAGE_SEND_SIG, "hos_wonder_item_send(c, c->x[0]);"),
+    (0x816236a0, None, WONDER_DAMAGE_PUT_SIG, "hos_wonder_item_send(c, c->x[0]);"),
+    (0x809d84f0, "L_809d85e4:;\n", WONDER_DAMAGE_NODE_SIG,
+     "hos_wonder_pickup_node(c, c->x[19], (uint32_t)c->x[25], c->x[20]);"),
+    (0x80dd8350, "L_80dd8428:;\n", WONDER_DAMAGE_STATE_SIG, "hos_wonder_pickup_state(c, c->x[19], c->x[20]);"),
 )
 WONDER_DAMAGE_DECL = ("extern void hos_wonder_damage_tick(Ctx *, uint64_t, uint64_t);\n"
                       "extern void hos_wonder_damage_hit(Ctx *, uint64_t);\n"
                       "extern void hos_wonder_damage_reset(Ctx *, uint64_t);\n"
-                      "extern void hos_wonder_item_get(Ctx *, uint64_t);\n")
+                      "extern void hos_wonder_item_send(Ctx *, uint64_t);\n"
+                      "extern void hos_wonder_pickup_node(Ctx *, uint64_t, uint32_t, uint64_t);\n"
+                      "extern void hos_wonder_pickup_state(Ctx *, uint64_t, uint64_t);\n")
 
 
 def patch_wonder_player_damage(s):

@@ -33,6 +33,16 @@ static inline int wd_qualifies(int who, const WdHit *hit) {
 static inline void wd_heal(WdPlayer *p) { p->hurt = 0; }
 static inline void wd_clear(WdPlayer *p) { p->hurt = 0; p->recovery = 0; }
 
+/* A player got an item. power_up: one of the actors that heal (wonder_damage.c's list). stock: the "may go to the item
+   reserve" flag of the message that gives it. A pickup that heals is used up, so it goes to no reserve; any other keeps
+   the game's flag. Returns 1 when it healed. */
+static inline int wd_pickup(WdPlayer *p, int mode, int who, int power_up, uint8_t *stock) {
+    if (mode != WD_TWO_HITS || who == WD_NOBODY || !power_up || !p->hurt) return 0;
+    wd_heal(p);
+    *stock = 0;
+    return 1;
+}
+
 /* Once per update of a player's damage component. dead: the game's death flag for this player. step: 60 Hz frames. */
 static inline void wd_tick(WdPlayer *p, int mode, uint64_t component, int dead, int health, float step) {
     if (p->component != component || dead || health <= 0 || mode != WD_TWO_HITS) wd_clear(p);

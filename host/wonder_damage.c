@@ -5,7 +5,13 @@
    The game's layout used here: a damage component's actor at +0x10; its health at +0x38 (s16); the pending hit's cost at
    +0x90 (s16), reaction +0x9c, death type +0xa0, table switch +0xa8. An actor's components at +0x210 (count +0x208):
    PlayerComponent 0x24, damage reaction 0x2b. PlayerComponent: player number +0xc8, character type +0xd0. The player
-   manager ([global]+0x50) keeps a death flag per player number at +0xf68, two bytes each. */
+   manager ([global]+0x50) keeps a death flag per player number at +0xf68, two bytes each.
+
+   A power-up reaches a player as a message from the item: the sender is the item actor's id (+0x388), and the
+   message's byte +0x59 is the item's IsEnableItemStock. An item's AI node leads to its context ([[node+8]+8]), which has
+   the actor's name at +0x138 (the actor itself does not) and the actor at +0x1f0. The
+   player's two receivers of it write the reserve only when that byte is set. So they are where it heals: the pickup that
+   heals has the byte cleared first. */
 #include "hos.h"
 #include "wonder_damage.h"
 #include "../gpu/vk/vk_api.h"   /* (HOS_OPT_WONDER_PLAYER_DAMAGE) */
@@ -115,19 +121,74 @@ static int wd_power_up(const char *name) {
     return 0;
 }
 
-/* IsReciveMessagePlayerGetItem, an item's own AI node: +0x40 a player's "got it" arrived, +0x44 which player */
-void hos_wonder_item_get(Ctx *c, uint64_t node) {
-    if (wd_mode() != WD_TWO_HITS || !(recomp_load8(c, node + 0x40) & 1)) return;
-    const uint32_t n = (uint32_t)recomp_load32(c, node + 0x44);
-    if (n >= WD_PLAYERS) return;
-    const uint64_t ai = recomp_load64(c, node + 8);
-    const uint64_t actor = ai ? recomp_load64(c, ai + 8) : 0;
-    const uint64_t at = actor ? recomp_load64(c, actor + 0x138) : 0;
-    const char *const name = at ? (const char *)GP(at) : "";
-    const int heals = wd_power_up(name);
+/* A bubble, which is how the reserve lets an item out, is an actor of its own. What it holds is the form the message
+   gives (+0x20): the forms the item nodes give for the same power-ups as the names above (mushroom 1). */
+static int wd_bubbled_power_up(const char *name, uint32_t form) {
+    return !strcmp(name, "ItemBalloon") && (form == 1 || form == 2 || form == 3 || form == 4 || form == 6 || form == 9);
+}
+
+/* The items that sent that message lately: it holds no name, only who sent it */
+enum { WD_SENDS = 32 };
+static struct { uint32_t id; char name[40]; } wd_sends[WD_SENDS];
+static unsigned wd_next_send;
+
+static uint64_t wd_context(Ctx *c, uint64_t node) {
+    const uint64_t ai = node ? recomp_load64(c, node + 8) : 0;
+    return ai ? recomp_load64(c, ai + 8) : 0;
+}
+
+/* An item's node about to send it (both of the nodes that do) */
+void hos_wonder_item_send(Ctx *c, uint64_t node) {
+    if (wd_mode() != WD_TWO_HITS) return;
+    const uint64_t context = wd_context(c, node);
+    const uint64_t at = context ? recomp_load64(c, context + 0x138) : 0;
+    const uint64_t actor = context ? recomp_load64(c, context + 0x1f0) : 0;
+    if (!at || !actor) return;
+    const uint32_t id = (uint32_t)recomp_load32(c, actor + 0x388);
     AcquireSRWLockExclusive(&wd_lock);
-    const int was_hurt = wd_players[n].hurt;
-    if (heals) wd_heal(&wd_players[n]);
+    unsigned i = 0;
+    while (i < WD_SENDS && wd_sends[i].id != id) i++;
+    if (i == WD_SENDS) i = wd_next_send++ % WD_SENDS;
+    wd_sends[i].id = id;
+    strncpy(wd_sends[i].name, (const char *)GP(at), sizeof wd_sends[i].name - 1);
     ReleaseSRWLockExclusive(&wd_lock);
-    if (was_hurt) hos_log("damage: player %u got %.40s: %s", n + 1, name, heals ? "full again" : "no healing");
+}
+
+/* A player's receiver has the message, before it looks at the reserve. A second receiver of the same one finds the player
+   full and the byte already clear. */
+static void wd_receive(Ctx *c, uint64_t actor, uint32_t sender, uint64_t message) {
+    if (wd_mode() != WD_TWO_HITS || !actor || !message) return;
+    const uint64_t list = recomp_load64(c, actor + 0x210);
+    if (!list || recomp_load32(c, actor + 0x208) <= 0x24) return;
+    const uint64_t player = recomp_load64(c, list + 0x24 * 8);
+    if (!player) return;
+    const uint32_t n = (uint32_t)recomp_load32(c, player + 0xc8);
+    const int who = wd_character((uint32_t)recomp_load32(c, player + 0xd0));
+    if (n >= WD_PLAYERS || !who) return;
+    const uint32_t form = (uint32_t)recomp_load32(c, message + 0x20);
+    uint8_t stock = (uint8_t)recomp_load8(c, message + 0x59);
+    char name[sizeof wd_sends[0].name] = "";
+    AcquireSRWLockExclusive(&wd_lock);
+    for (unsigned i = 0; i < WD_SENDS; i++)
+        if (wd_sends[i].id == sender) memcpy(name, wd_sends[i].name, sizeof name);
+    const int was_hurt = wd_players[n].hurt;
+    const int healed = wd_pickup(&wd_players[n], WD_TWO_HITS, who,
+                                 wd_power_up(name) || wd_bubbled_power_up(name, form), &stock);
+    ReleaseSRWLockExclusive(&wd_lock);
+    if (healed) recomp_store8(c, message + 0x59, stock);
+    if (was_hurt && name[0])
+        hos_log("damage: player %u got %s: %s", n + 1, name, healed ? "full again, not kept in reserve" : "no healing");
+}
+
+/* The player's item AI node: its actor is [[[node+8]+8]+0x1f0] */
+void hos_wonder_pickup_node(Ctx *c, uint64_t node, uint32_t sender, uint64_t message) {
+    if (wd_mode() != WD_TWO_HITS) return;
+    const uint64_t context = wd_context(c, node);
+    wd_receive(c, context ? recomp_load64(c, context + 0x1f0) : 0, sender, message);
+}
+
+/* The player state that only stocks what it gets: its actor at +0x10; the envelope's sender at +0, message at +0x10 */
+void hos_wonder_pickup_state(Ctx *c, uint64_t state, uint64_t envelope) {
+    if (wd_mode() != WD_TWO_HITS) return;
+    wd_receive(c, recomp_load64(c, state + 0x10), (uint32_t)recomp_load32(c, envelope), recomp_load64(c, envelope + 0x10));
 }
