@@ -363,7 +363,7 @@ class RuntimeReaderTests(Folder):
         (self.out / "g.nup").unlink()
         why = self.refusal()
         self.assertIn("nup_missing", why)
-        self.assertIn("build again", why)
+        self.assertIn("Relink", why)   # (the Builder chooses the .nup again: the game is not built again)
 
     def test_a_damaged_index_is_refused(self):
         index = self.out / nup.ROMFS_INDEX

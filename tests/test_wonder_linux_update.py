@@ -129,6 +129,52 @@ class UpdateTests(unittest.TestCase):
         (output / "dump/game.nup").unlink()
         self.assertIsNone(app.rebuild_args(output, NEW))
 
+    def test_a_direct_install_that_lost_its_nup_finds_the_one_inside_it_before_a_rebuild(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_wonder_nup_index as made
+        original = self.folder / "roms" / "game.nup"
+        original.parent.mkdir()
+        made.standard(original)
+        output = self.folder / "Lost nup"
+        output.mkdir()
+        source = app.builder.DirectSource(str(original), str(output))
+        source.write(str(output))
+        source.nup.f.close()
+        (output / "wondershot_version.txt").write_text(f"version={OLD}\ngame={source.stored_path(str(output))}\nfiles=direct\n", encoding="utf-8")
+        (output / "my games").mkdir()
+        original.replace(output / "my games" / "game.nup")
+        with patch.object(app.builder, "installed_version", return_value=NEW):
+            self.assertEqual(app.rebuild_args(output, NEW), (output / "my games" / "game.nup", "direct"))
+        self.assertIn("game=my games/game.nup\n", (output / "wondershot_version.txt").read_text(encoding="utf-8"))
+
+    def test_relink_from_the_command_line(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_wonder_nup_index as made
+        original = self.folder / "cli roms" / "game.nup"
+        original.parent.mkdir()
+        made.standard(original)
+        output = self.folder / "Cli build"
+        output.mkdir()
+        source = app.builder.DirectSource(str(original), str(output))
+        source.write(str(output))
+        source.nup.f.close()
+        (output / "wondershot_version.txt").write_text(f"version={OLD}\ngame={source.stored_path(str(output))}\nfiles=direct\n", encoding="utf-8")
+        moved = original.replace(self.folder / "cli roms" / "moved.nup")
+        other = self.folder / "other.nup"
+        made.standard(other, seed=5)
+        with patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
+            def run(*args):
+                with patch.object(sys, "argv", ["app", "--out", str(output), *args]):
+                    return app.main()
+            self.assertEqual(run("--check-relink", "--game", str(moved)), 0)
+            self.assertEqual(run("--check-relink", "--game", str(other)), 1)   # (another version: Rebuild)
+            self.assertEqual(run("--relink"), 1)   # (not inside the folder)
+            self.assertEqual(run("--relink", "--game", str(other)), 1)
+            self.assertEqual(Path((output / "wondershot_version.txt").read_text(encoding="utf-8").split("game=")[1].splitlines()[0]),
+                             self.folder / "cli roms" / "game.nup")   # (nothing changed yet)
+            self.assertEqual(run("--relink", "--game", str(moved)), 0)
+        self.assertIn(f"game={moved}\n", (output / "wondershot_version.txt").read_text(encoding="utf-8"))
+
     def test_only_a_direct_build_takes_a_nup_inside_its_folder(self):
         output = self.folder / "Build"
         output.mkdir()

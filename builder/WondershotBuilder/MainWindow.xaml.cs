@@ -53,6 +53,9 @@ public partial class MainWindow : Window
     string? game;
     string outDir;
     bool gameOk, building;
+    bool relinkReady;     // (the chosen .nup is the one this install was built from, and the install has lost track of its own)
+    bool relinkOffered;   // (the big button says Relink: nothing is built)
+    string? relinkTried;  // (the install folder whose own .nup was looked for inside it already: once each)
     bool upToDate;   // (the install folder already holds what a build would make: the big button is Play)
     string? builtFolder;
     string? buildWarning;   // (a step that did not finish but left a working game: "@@warn <text>", shown on the Done page)
@@ -138,6 +141,7 @@ public partial class MainWindow : Window
         ChooseFiles(path);
         game = path;
         gameOk = false;
+        relinkReady = false;
         RefreshBuildButton();
         DropTitle.Text = Path.GetFileName(path.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : path;
         DropSub.Text = Directory.Exists(path) ? "folder" : "file";
@@ -161,6 +165,7 @@ public partial class MainWindow : Window
                 SetStatus(1, verdict[3..]);
                 steps[0].State = 2;
                 steps[0].Sub = "Found";
+                CheckRelink(path);
             }
             else
             {
@@ -171,6 +176,62 @@ public partial class MainWindow : Window
             RefreshBuildButton();
         });
         mine.Start();
+    }
+
+    /// A direct-read install that has lost its .nup (the folder or the .nup moved, and the index names a path from before) and the
+    /// .nup the player chose: whether it is the very one the install was built from. Then the big button is Relink, not Rebuild
+    void CheckRelink(string path)
+    {
+        relinkReady = false;
+        if (tools == null || !IsNup(path) || ReadStamp(outDir) is not { } stamp || stamp.GetValueOrDefault("files") != "direct") return;
+        if (StampGame(outDir, stamp) is not { } own || File.Exists(own)) return;   // (its own is there: another .nup means Rebuild)
+        var folder = outDir;
+        var asker = new Runner(tools, ["--check-relink", "--out", folder, "--game", path]);
+        asker.Finished += why => Dispatcher.BeginInvoke(() =>
+        {
+            if (why == "cancelled" || game != path || outDir != folder) return;
+            relinkReady = why == null;
+            RefreshBuildButton();
+        });
+        asker.Start();
+    }
+
+    /// An install whose .nup is gone from where it says: the one .nup inside the install that is the very one it was built from
+    /// is linked again, without a build. More than one, none or too many files: nothing is chosen for the player
+    void FindOwnNup()
+    {
+        if (tools == null || building || relinkTried == outDir) return;
+        relinkTried = outDir;
+        var folder = outDir;
+        var finder = new Runner(tools, ["--relink", "--out", folder]);
+        finder.Finished += why => Dispatcher.BeginInvoke(() =>
+        {
+            if (why == "cancelled" || outDir != folder) return;
+            if (why == null) { RefreshInstalled(); return; }
+            if (game == null) SetStatus(2, why.Split('\n')[0]);
+        });
+        finder.Start();
+    }
+
+    void StartRelink()
+    {
+        if (tools == null || game == null || !relinkOffered || building) return;
+        var chosen = game;
+        BuildButton.IsEnabled = false;
+        BuildHint.Text = "Linking your .nup…";
+        var linker = new Runner(tools, ["--relink", "--out", outDir, "--game", chosen]);
+        linker.Finished += why => Dispatcher.BeginInvoke(() =>
+        {
+            if (why == null)
+            {
+                relinkReady = false;
+                RefreshInstalled();
+                SetStatus(1, "Linked. Wondershot reads its files from your .nup again; nothing was built.");
+            }
+            else MessageBox.Show(this, why, "Wondershot Builder", MessageBoxButton.OK, MessageBoxImage.Warning);
+            RefreshBuildButton();
+        });
+        linker.Start();
     }
 
     /// 0 waiting, 1 good, 2 problem
@@ -243,7 +304,9 @@ public partial class MainWindow : Window
         var workspace = Path.Combine(selected, WorkspaceDirectory);
         if (Directory.EnumerateFileSystemEntries(selected).Any(entry =>
             (!string.Equals(entry, workspace, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(entry))
-            // (the game's own .nup, put into the folder first so that both can be moved together)
+            // (the game's own .nup, put into the folder first so that both can be moved together: chosen already, or not yet.
+            // A .nup alone is no clutter: putting it in a folder is how a player says the install goes there)
+            && !(File.Exists(entry) && IsNup(entry))
             && !(game != null && IsNup(game) && (SamePath(entry, game) || (Directory.Exists(entry) && Inside(game, entry))))))
             return Path.Combine(selected, "Wondershot");
         return selected;
@@ -325,7 +388,8 @@ public partial class MainWindow : Window
 
     void Build_Click(object sender, RoutedEventArgs e)
     {
-        if (upToDate) PlaySetup_Click(sender, e);
+        if (relinkOffered) StartRelink();
+        else if (upToDate) PlaySetup_Click(sender, e);
         else Rebuild();
     }
 
@@ -527,6 +591,8 @@ public partial class MainWindow : Window
         {
             UseGame(g);
         }
+        else if (stamp != null && stamp.GetValueOrDefault("files") == "direct" && StampGame(outDir, stamp) is { } lost && !File.Exists(lost))
+            FindOwnNup();
     }
 
     /// Update: the installed release is older than the tools' or than GitHub's newest (the same build, from the game it was made
@@ -542,12 +608,19 @@ public partial class MainWindow : Window
         var changed = stamp != null && !outdated
                       && ((stamp.GetValueOrDefault("files") is { Length: > 0 } files && files != FilesChoice())
                           || (gameOk && game != null && StampGame(outDir, stamp) is { } from && !SamePath(from, game)));
+        // (the install lost track of its .nup, and the chosen one is the very one it was built from: link it, build nothing)
+        relinkOffered = relinkReady && stamp != null && !outdated && gameOk && game != null;
+        // (a direct-read install whose .nup is not where it says, and no game chosen: say what to do instead of offering a rebuild)
+        var lostNup = stamp != null && !outdated && game == null && stamp.GetValueOrDefault("files") == "direct"
+                      && StampGame(outDir, stamp) is { } lostAt && !File.Exists(lostAt);
         upToDate = stamp != null && !outdated && !changed;
 
-        BuildButton.Content = stamp == null ? "BUILD WONDERSHOT" : outdated ? "UPDATE WONDERSHOT" : changed ? "REBUILD WONDERSHOT" : "PLAY";
-        BuildButton.IsEnabled = upToDate || (gameOk && tools != null);
+        BuildButton.Content = stamp == null ? "BUILD WONDERSHOT" : outdated ? "UPDATE WONDERSHOT" : relinkOffered ? "RELINK .NUP" : lostNup ? "CHOOSE YOUR .NUP" : changed ? "REBUILD WONDERSHOT" : "PLAY";
+        BuildButton.IsEnabled = upToDate || relinkOffered || (gameOk && tools != null);
         BuildHint.Text = stamp == null ? "The first build takes a while (your PC recompiles the whole game). After that, just press Play."
                          : outdated ? "Updating builds again from the same game, and only recompiles what changed: it is quick."
+                         : relinkOffered ? "This is the .nup Wondershot was built from, but it is not where the install looks. Relink it: nothing is built."
+                         : lostNup ? "Wondershot cannot find the .nup it was built from. Choose it above: when it is the same game, it is linked again and nothing is built."
                          : changed ? "Your choices differ from this install: rebuild to apply them."
                          : "Wondershot is up to date.";
         // (up to date, the strip's button is the way to build again; otherwise it plays what is installed now)

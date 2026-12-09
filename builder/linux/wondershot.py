@@ -1,7 +1,9 @@
 """Build or play Wondershot from your own Switch 2 Edition dump."""
 import argparse
+import contextlib
 import hashlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -112,6 +114,25 @@ def restart(image):
     os.execve(image, [str(image), *(arg for arg in sys.argv[1:] if arg != "--update")], env)
 
 
+def relink(folder, game=None, check_only=False):
+    """nx2/make_wonder.py --relink: a direct-read install named its .nup again (the one given, or the one inside the folder that
+    is the very one it was built from), nothing built. (whether it worked, what it said)"""
+    said = io.StringIO()
+    failed = False
+    try:
+        with contextlib.redirect_stdout(said):
+            builder.relink(str(folder), str(game) if game else None, check_only)
+    except SystemExit:
+        failed = True   # (fail(): its words are the @@error line)
+    except OSError as exc:
+        return False, str(exc)
+    for line in reversed(said.getvalue().splitlines()):
+        for tag in ("@@error ", "@@relink ok "):
+            if line.startswith(tag):
+                return not failed, line[len(tag):]
+    return not failed, ""
+
+
 def rebuild_args(folder, have):
     try:
         lines = (folder / "wondershot_version.txt").read_text(encoding="utf-8").splitlines()
@@ -124,6 +145,12 @@ def rebuild_args(folder, have):
     game = Path(data.get("game", ""))
     if mode == "direct" and data.get("game") and not game.is_absolute():
         game = folder / game   # (a .nup inside the install folder is named from it, wherever the folder is now)
+    if mode == "direct" and data.get("game") and not game.exists():
+        # (the install lost its .nup: the one inside the folder that is the very one it was built from is taken, and no other)
+        found, said = relink(folder)
+        if found:
+            return rebuild_args(folder, have)   # (its stamp names the .nup now)
+        print(said, file=sys.stderr)
     if not game.is_absolute() or not game.exists():
         print("Original dump unavailable. Keeping the existing game build.", file=sys.stderr)
         return None
@@ -154,8 +181,18 @@ def main():
                     help="link (default): read the dump where it is; copy: copy romfs and dlc into the game folder; "
                          "direct (.nup only): unpack nothing, the game reads its files from the .nup")
     ap.add_argument("--work", type=Path, help=argparse.SUPPRESS)
+    ap.add_argument("--relink", action="store_true",
+                    help="a direct-read install whose .nup moved: name it again, build nothing (--game: the .nup to use; "
+                         "without it the only copy inside --out)")
+    ap.add_argument("--check-relink", action="store_true", help="only say whether --relink would work")
     a = ap.parse_args()
     folder = a.out.expanduser().resolve()
+    if a.relink or a.check_relink:
+        if a.relink and a.check_relink:
+            ap.error("--relink and --check-relink are one or the other")
+        worked, said = relink(folder, a.game.expanduser().resolve() if a.game else None, a.check_relink)
+        print(said, file=sys.stdout if worked else sys.stderr)
+        return 0 if worked else 1
     if a.check and not a.game:
         ap.error("--check requires --game")
     have = builder.installed_version(str(ROOT))

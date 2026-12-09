@@ -43,6 +43,9 @@ int hos_romfs_mount(const char *root, const char *index_path, char *why, size_t 
     mounts[nmounts].ix = ix;
     nmounts++;
     hos_log("romfs: %u files read in place from %s, as %s", hos_romfs_index_count(ix), hos_romfs_index_nup(ix), root);
+    if (hos_romfs_index_recovered(ix))
+        hos_log("romfs: the .nup was not where the game's index named it: this is the one .nup inside the game folder that is the one "
+                "it was built from%s", hos_romfs_index_recovered(ix) == 2 ? "; the index names it now" : " (the index could not be updated)");
     return 1;
 }
 

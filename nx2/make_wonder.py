@@ -8,6 +8,9 @@
     python -I nx2/make_wonder.py --update-builder <tag>              (install and report the new Builder app's path)
     ... --update-to <tag> --update-url <url>                         (with a build: the release's sources first, then what changed)
     python -I nx2/make_wonder.py --hdr-only --out <folder>            (only the HDR shaders, for a folder built already)
+    python -I nx2/make_wonder.py --relink --out <folder> [--game <.nup>]  (a direct-read folder whose .nup moved: the .nup it was
+                                 built from, given or found inside the folder, is named again; nothing is built or unpacked)
+    python -I nx2/make_wonder.py --check-relink --out <folder> [--game <.nup>]   (the same, only said: @@relink ok|bad <text>)
 
 --game is the game's .nup, or a folder holding its exefs/ and romfs/ (and dlc/romfs, with the Rosalina and Bellabel Park
 content, when the player has it). The folder is read in place; nothing of it is copied into the repository, and no game data ever
@@ -23,6 +26,7 @@ own line of stdout:
     @@files <done> <total>   completed compilation jobs, including cache hits
     @@eta <seconds>          the compile's time left
     @@check <ok|bad> <text>  (--check) the answer
+    @@relink ok <text>       (--relink, --check-relink) the answer; a refusal is an @@error line
     @@update <available|current|dev|unknown> <tag> <url>   (--check-update) the answer
     @@builder-update <tag>  (--check-update) a newer Builder app is available
     @@builder-ready <exe>   (--update-builder) the new Builder app
@@ -1397,6 +1401,71 @@ def playable(out):
             and all(os.path.isfile(os.path.join(out, n)) for n in (*names, "image.bin")))
 
 
+def stamp_game_line(out, stored):
+    """wondershot_version.txt's game= line made to say stored (the .nup as the indexes now name it); the other lines as they were"""
+    path = os.path.join(out, "wondershot_version.txt")
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return
+    lines = ["game=" + stored if line.startswith("game=") else line for line in lines]
+    part = path + ".part"
+    with open(part, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(part, path)
+
+
+def relink(out, game=None, check_only=False):
+    """A direct-read folder's indexes made to name its .nup again, after the folder or the .nup moved. The .nup is the one given
+    (--game) or the only file inside the folder that is the .nup the indexes were made from (the same size and the same TOC
+    hash, which holds every file's SHA-256: a name alone proves nothing). Nothing is built, extracted or copied."""
+    nup = nup_tools()
+    out = os.path.abspath(out)
+    names = [n for n in (nup.ROMFS_INDEX, nup.DLC_INDEX) if os.path.isfile(os.path.join(out, n))]
+    if nup.ROMFS_INDEX not in names:
+        fail("%s does not read its game files from a .nup (it has no %s), so there is nothing to link." % (out, nup.ROMFS_INDEX))
+    try:
+        heads = [nup.read_index_head(os.path.join(out, n)) for n in names]
+    except nup.BadIndex as error:
+        fail("%s. Build the game again in the Wondershot Builder." % error)
+    stored, size, toc = heads[0]
+    if any(h[1:] != (size, toc) for h in heads):
+        fail("The game files indexes in %s were not made from one .nup. Build the game again in the Wondershot Builder." % out)
+    here = nup.index_nup_file(os.path.join(out, names[0]), stored)
+    if game:
+        game = os.path.abspath(game)
+        if not os.path.isfile(game):
+            fail("%s is not a file." % game)
+        if not nup.nup_matches(game, size, toc):
+            fail("%s is not the .nup this game folder was built from (another size or other contents). To build from it, "
+                 "use Rebuild." % game)
+    else:
+        if all(h[0] == stored for h in heads) and nup.nup_matches(here, size, toc):
+            if not check_only:
+                stamp_game_line(out, stored)   # (the game itself names a .nup it found again, in the indexes: the stamp follows)
+            say("@@relink ok %s is linked already: %s" % (out, here))
+            return
+        found, complete = nup.find_nups(out, size, toc)
+        if not complete:
+            fail("There are too many files in %s to look through for your .nup. Choose the .nup yourself." % out)
+        if not found:
+            fail("The .nup this game was built from is not inside %s, and was not at %s. Choose it, and Wondershot will "
+                 "link to it without building again." % (out, here))
+        if len(found) > 1:
+            fail("More than one copy of the .nup this game was built from is inside %s, so none is picked for you. Choose the one "
+                 "to use.\nThe copies:\n%s" % (out, "\n".join(found)))
+        game = found[0]
+    if check_only:
+        say("@@relink ok %s is the .nup this game folder was built from" % game)
+        return
+    for n in names:
+        nup.relink_index(os.path.join(out, n), game)
+    now = nup.index_nup_path(game, out)
+    stamp_game_line(out, now)
+    say("@@relink ok the game now reads its files from %s" % game)
+
+
 def prepare(game, out, work, tools, jobs):
     """Keep a dump in the build cache so launcher updates can rebuild without the original."""
     from pathlib import Path
@@ -1472,6 +1541,8 @@ def main():
     mode.add_argument("--prepare", action="store_true", help="Build with RecompLauncher progress")
     mode.add_argument("--play", action="store_true", help="Run the built game in --out")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--relink", action="store_true", help="a direct-read folder whose .nup moved: name it again, build nothing")
+    ap.add_argument("--check-relink", action="store_true", help="only say whether --relink would work")
     ap.add_argument("--check-update", action="store_true")
     ap.add_argument("--update-builder")
     ap.add_argument("--game-files", choices=("link", "copy", "direct"), default="link",
@@ -1515,6 +1586,11 @@ def main():
             install_builder(os.path.abspath(tools), a.update_builder)
         except (OSError, ValueError, zipfile.BadZipFile) as error:
             fail("The Builder update could not be installed: %s" % error)
+        return 0
+    if a.relink or a.check_relink:
+        if not a.out:
+            fail("--relink needs --out: the game folder.")
+        relink(a.out, a.game, check_only=a.check_relink)
         return 0
     if a.hdr_only:
         if not a.out or not os.path.isfile(os.path.join(a.out, "wonder" if LINUX else EXE)):

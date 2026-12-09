@@ -27,8 +27,10 @@ typedef struct {
 } HosRomfsEntry;
 
 /* The index at index_path (UTF-8), its .nup (a relative path: from the index's folder) opened and checked to be the one it
-   was made from (its size and its TOC's SHA-256, from the .nup's header). NULL on failure, with why (stable code first:
-   "nup_missing: ...", "nup_replaced: ...", "romfs_index_bad: ...") */
+   was made from (its size and its TOC's SHA-256, from the .nup's header). When the path it names is gone, the .nup is
+   looked for inside the index's folder, and taken only if exactly one file there is that very .nup. NULL on failure, with
+   why (stable code first: "nup_missing: ...", "nup_ambiguous: ...", "nup_unreadable: ...", "nup_replaced: ...",
+   "romfs_index_bad: ...") */
 HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t cap);
 void hos_romfs_index_close(HosRomfsIndex *ix);
 
@@ -55,6 +57,9 @@ int hos_romfs_index_case(const HosRomfsIndex *ix, const char *rel, char *out, si
 
 /* the .nup's path (UTF-8), the files */
 const char *hos_romfs_index_nup(const HosRomfsIndex *ix);
+/* 0 the .nup was where the index names it; 1 it was not, and the one .nup inside the index's folder that is the very one the
+   index was made from is read instead; 2 the same, and the index now names it (so the next start does not look) */
+int hos_romfs_index_recovered(const HosRomfsIndex *ix);
 uint32_t hos_romfs_index_count(const HosRomfsIndex *ix);
 
 /* ---- the files of the OS, opened read-only and read at an offset (romfs.c reads a romfs folder with them too) */

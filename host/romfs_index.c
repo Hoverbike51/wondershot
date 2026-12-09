@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -27,6 +28,7 @@ struct HosRomfsIndex {
     uint32_t *folded;   /* (the entries by their names in lower case: hos_romfs_index_case) */
     char nup[PATH_CAP];
     RomfsFile file;
+    int recovered;   /* (hos_romfs_index_recovered) */
 };
 
 static uint64_t rd64(const uint8_t *p) {
@@ -100,6 +102,27 @@ int64_t romfs_os_size(RomfsFile f) {
     return GetFileSizeEx(f, &s) ? (int64_t)s.QuadPart : -1;
 }
 void romfs_os_close(RomfsFile f) { CloseHandle(f); }
+/* whether anything is at path (a file or a folder), even one that cannot be opened */
+static int os_exists(const char *path) {
+    wchar_t w[PATH_CAP + 8];
+    return romfs_os_wide(path, w, PATH_CAP + 8) && GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+}
+/* path written whole, by way of path.part, or not at all: 1 when done */
+static int os_write_whole(const char *path, const void *data, size_t n) {
+    char part[PATH_CAP + 8];
+    wchar_t w[PATH_CAP + 8], wp[PATH_CAP + 8];
+    if ((size_t)snprintf(part, sizeof part, "%s.part", path) >= sizeof part || !romfs_os_wide(path, w, PATH_CAP + 8) ||
+        !romfs_os_wide(part, wp, PATH_CAP + 8))
+        return 0;
+    HANDLE f = CreateFileW(wp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD put = 0;
+    const int ok = WriteFile(f, data, (DWORD)n, &put, NULL) && put == n && FlushFileBuffers(f);
+    CloseHandle(f);
+    if (ok && MoveFileExW(wp, w, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+    DeleteFileW(wp);
+    return 0;
+}
 #else
 RomfsFile romfs_os_open(const char *path) { return open(path, O_RDONLY | O_CLOEXEC); }
 int64_t romfs_os_read(RomfsFile f, uint64_t off, void *buf, uint64_t n) {
@@ -117,6 +140,21 @@ int64_t romfs_os_size(RomfsFile f) {
     return fstat(f, &st) ? -1 : (int64_t)st.st_size;
 }
 void romfs_os_close(RomfsFile f) { close(f); }
+static int os_exists(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+static int os_write_whole(const char *path, const void *data, size_t n) {
+    char part[PATH_CAP + 8];
+    if ((size_t)snprintf(part, sizeof part, "%s.part", path) >= sizeof part) return 0;
+    const int f = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (f < 0) return 0;
+    const int ok = write(f, data, n) == (ssize_t)n && fsync(f) == 0;
+    close(f);
+    if (ok && rename(part, path) == 0) return 1;
+    unlink(part);
+    return 0;
+}
 #endif
 
 static int fail(char *why, size_t cap, const char *text, const char *path) {
@@ -212,6 +250,142 @@ static int resolve_nup(const char *index_path, char *nup) {
     return 1;
 }
 
+/* ---- the .nup, found again inside the game folder when the path the index names is gone (the folder was moved and the
+   index named the .nup by a path from before, or the .nup was moved into the folder afterwards). Only a file that is the
+   very .nup the index was made from is taken: a .nup of that size whose header holds the same TOC SHA-256 (which holds
+   every file's own SHA-256), and only when exactly one is there. A name alone proves nothing. nx2/nup.py (find_nups) does the
+   same search with the same limits for the Builder. Links are not followed (a game folder may hold a junction to a whole
+   dump); the install's own folders at its top are not entered. */
+#define SCAN_DEPTH 8
+#define SCAN_ENTRIES 50000
+typedef struct {
+    uint64_t size;
+    const uint8_t *toc;   /* (32 bytes) */
+    int found, seen, complete;
+    char rel[PATH_CAP];   /* (the first one found: its path under the folder, '/' between parts) */
+} Scan;
+
+static int ends_with_nup(const char *name) {
+    const size_t n = strlen(name);
+    return n >= 4 && name[n - 4] == '.' && hos_romfs_fold((unsigned char)name[n - 3]) == 'n' &&
+           hos_romfs_fold((unsigned char)name[n - 2]) == 'u' && hos_romfs_fold((unsigned char)name[n - 1]) == 'p';
+}
+
+static int skipped_at_top(const char *name) {
+    static const char *const own[] = {"romfs", "dlc", "wide_ui", "cache", "cache.hdr-aside", "shader_overrides", "build-workspace",
+                                      "logs", "user", "prompts", "mods"};
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
+        size_t k = 0;
+        while (own[i][k] && name[k] && hos_romfs_fold((unsigned char)name[k]) == own[i][k]) k++;
+        if (!own[i][k] && !name[k]) return 1;
+    }
+    return 0;
+}
+
+/* an open file is a .nup of that size with that TOC hash (its header's SHA-256 at +0x18): the one an index was made from */
+static int is_that_nup(RomfsFile f, uint64_t size, const uint8_t *toc) {
+    uint8_t head[0x80];
+    return romfs_os_size(f) == (int64_t)size && romfs_os_read(f, 0, head, sizeof head) == (int64_t)sizeof head &&
+           !memcmp(head, "NUP\x01", 4) && !memcmp(head + 0x18, toc, 32);
+}
+
+static void join(char *out, size_t cap, const char *dir, const char *name) {
+    const size_t n = strlen(dir);
+    snprintf(out, cap, "%s%s%s", dir, n && (dir[n - 1] == '/' || dir[n - 1] == '\\') ? "" : "/", name);
+}
+
+static void walk(const char *dir, const char *rel, int depth, Scan *sc);
+
+/* one entry of dir (rel: dir under the folder searched, with its '/'): a folder is entered, a .nup of the right size looked into */
+static void entry(const char *dir, const char *rel, const char *name, int is_dir, int is_file, uint64_t size, int depth, Scan *sc) {
+    if (sc->seen++ >= SCAN_ENTRIES) {
+        sc->complete = 0;
+        return;
+    }
+    char path[PATH_CAP], under[PATH_CAP];
+    join(path, sizeof path, dir, name);
+    if ((size_t)snprintf(under, sizeof under, "%s%s", rel, name) >= sizeof under) return;
+    if (is_dir) {
+        char inside[PATH_CAP];
+        if (depth < SCAN_DEPTH && !(depth == 0 && skipped_at_top(name)) && (size_t)snprintf(inside, sizeof inside, "%s/", under) < sizeof inside)
+            walk(path, inside, depth + 1, sc);
+    } else if (is_file && size == sc->size && ends_with_nup(name)) {
+        RomfsFile f = romfs_os_open(path);
+        if (f == ROMFS_NO_FILE) return;
+        if (is_that_nup(f, sc->size, sc->toc) && sc->found++ == 0) snprintf(sc->rel, sizeof sc->rel, "%s", under);
+        romfs_os_close(f);
+    }
+}
+
+#ifdef _WIN32
+static void walk(const char *dir, const char *rel, int depth, Scan *sc) {
+    char pattern[PATH_CAP];
+    wchar_t w[PATH_CAP + 8];
+    join(pattern, sizeof pattern, dir, "*");
+    if (!romfs_os_wide(pattern, w, PATH_CAP + 8)) return;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileExW(w, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        char name[PATH_CAP];
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            !WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, sizeof name, NULL, NULL))
+            continue;
+        const int is_dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        entry(dir, rel, name, is_dir, !is_dir, ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow, depth, sc);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+#else
+static void walk(const char *dir, const char *rel, int depth, Scan *sc) {
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        char path[PATH_CAP];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        join(path, sizeof path, dir, e->d_name);
+        if (lstat(path, &st) || S_ISLNK(st.st_mode)) continue;
+        entry(dir, rel, e->d_name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, depth, sc);
+    }
+    closedir(d);
+}
+#endif
+
+/* the .nup inside the index's own folder: how many of them there are (the first's path under the folder in sc->rel), or -1
+   when there were too many files to look at them all (none is then taken: another could be there) */
+static int find_in_folder(const char *index_path, uint64_t size, const uint8_t *toc, Scan *sc) {
+    char dir[PATH_CAP];
+    size_t n = strlen(index_path);
+    while (n && index_path[n - 1] != '/' && index_path[n - 1] != '\\') n--;
+    if (n >= sizeof dir) return 0;
+    memcpy(dir, index_path, n);
+    dir[n] = 0;
+    if (!n) strcpy(dir, ".");
+    memset(sc, 0, sizeof *sc);
+    sc->size = size, sc->toc = toc, sc->complete = 1;
+    walk(dir, "", 0, sc);
+    return sc->complete ? sc->found : -1;
+}
+
+/* the index with its .nup named rel (from the index's folder), every entry as it was: written by way of a .part file, or
+   not at all. 1 when written. Failing (a folder that cannot be written to) costs nothing: the .nup is found again next time */
+static int name_nup_in_file(const char *index_path, const uint8_t *raw, size_t n, const char *rel) {
+    const size_t path_n = strlen(rel), old_at = (HEADER + (size_t)rd32(raw + 0x38) + 7) / 8 * 8, new_at = (HEADER + path_n + 7) / 8 * 8;
+    if (path_n >= PATH_CAP || old_at > n) return 0;
+    const size_t total = new_at + (n - old_at);
+    uint8_t *out = (uint8_t *)calloc(1, total);
+    if (!out) return 0;
+    memcpy(out, raw, HEADER);
+    out[0x38] = (uint8_t)path_n, out[0x39] = (uint8_t)(path_n >> 8), out[0x3a] = (uint8_t)(path_n >> 16), out[0x3b] = (uint8_t)(path_n >> 24);
+    memcpy(out + HEADER, rel, path_n);
+    memcpy(out + new_at, raw + old_at, n - old_at);
+    const int ok = os_write_whole(index_path, out, total);
+    free(out);
+    return ok;
+}
+
 HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t cap) {
     HosRomfsIndex *ix = (HosRomfsIndex *)calloc(1, sizeof *ix);
     if (!ix) return NULL;
@@ -252,18 +426,42 @@ HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t ca
         goto bad;
     }
     ix->file = romfs_os_open(ix->nup);
+    Scan scan;
+    int found_inside = 0;
+    if (ix->file == ROMFS_NO_FILE && !os_exists(ix->nup)) {
+        /* (the path the index names is gone: look for the very .nup inside the game folder, and take it only when it is the one) */
+        const int found = find_in_folder(index_path, rd64(r + 0x10), r + 0x18, &scan);
+        size_t dir = strlen(index_path);
+        while (dir && index_path[dir - 1] != '/' && index_path[dir - 1] != '\\') dir--;
+        if (found > 1) {
+            fail(why, cap, "nup_ambiguous: the .nup this game was built from is not at\n%s\nand more than one copy of it is inside "
+                           "the game folder, so none is picked for you.\n\nOpen the Wondershot Builder, choose the one to use and "
+                           "press Relink. The game is not built again.", ix->nup);
+            goto bad;
+        }
+        if (found == 1 && (size_t)snprintf(ix->nup, sizeof ix->nup, "%.*s%s", (int)dir, index_path, scan.rel) < sizeof ix->nup) {
+            ix->file = romfs_os_open(ix->nup);
+            found_inside = ix->file != ROMFS_NO_FILE;
+        }
+    }
     if (ix->file == ROMFS_NO_FILE) {
-        fail(why, cap, "nup_missing: Wondershot reads the game's files from your .nup, and it cannot be opened:\n%s\n\n"
-                       "Put the .nup back there, or build again in the Wondershot Builder from where it is now.", ix->nup);
+        if (os_exists(ix->nup))
+            fail(why, cap, "nup_unreadable: Wondershot reads the game's files from your .nup, and it cannot be opened (is it in use, "
+                           "or are you allowed to read it?):\n%s", ix->nup);
+        else
+            fail(why, cap, "nup_missing: Wondershot reads the game's files from your .nup, and it cannot be found:\n%s\n\n"
+                           "It is not inside the game folder either. Open the Wondershot Builder, choose your .nup and press "
+                           "Relink: the game is not built again.", ix->nup);
         goto bad;
     }
-    uint8_t head[0x80];
-    if (romfs_os_size(ix->file) != (int64_t)rd64(r + 0x10) || romfs_os_read(ix->file, 0, head, sizeof head) != (int64_t)sizeof head ||
-        memcmp(head, "NUP\x01", 4) || memcmp(head + 0x18, r + 0x18, 32)) {
+    if (!is_that_nup(ix->file, rd64(r + 0x10), r + 0x18)) {
         fail(why, cap, "nup_replaced: this is not the .nup the game was built from (it was replaced, or is incomplete):\n%s\n\n"
-                       "Put the original back, or build again in the Wondershot Builder.", ix->nup);
+                       "Put the original back, or open the Wondershot Builder, choose the right .nup and press Relink. "
+                       "If it is another game version, Rebuild.", ix->nup);
         goto bad;
     }
+    /* (found in the folder: named from now on, so the next start does not look) */
+    if (found_inside) ix->recovered = name_nup_in_file(index_path, r, (size_t)n, scan.rel) ? 2 : 1;
     return ix;
 bad:
     hos_romfs_index_close(ix);
@@ -279,6 +477,8 @@ void hos_romfs_index_close(HosRomfsIndex *ix) {
 }
 
 const char *hos_romfs_index_nup(const HosRomfsIndex *ix) { return ix->nup; }
+
+int hos_romfs_index_recovered(const HosRomfsIndex *ix) { return ix->recovered; }
 
 uint32_t hos_romfs_index_count(const HosRomfsIndex *ix) { return ix->count; }
 

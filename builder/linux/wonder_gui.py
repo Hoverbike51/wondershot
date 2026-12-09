@@ -215,6 +215,8 @@ class Builder(QWidget):
         self.folder = self.folder.expanduser().resolve()
         self.game = saved.get("game") or ""
         self.busy = self.valid = self.cancelled = self.current = False
+        self.relink_ready = self.relink_offered = False   # (see check_relink)
+        self.relink_tried = None   # (the install folder whose own .nup was looked for inside it already: once each)
         self.process = None
         self.setWindowTitle("Wondershot Builder")
         self.setWindowIcon(QIcon(str(launcher.ROOT.parents[2] / "wondershot.png")))
@@ -341,8 +343,8 @@ class Builder(QWidget):
         self.build.setFixedSize(min(320, self.width() // 3), 48)
         self.build.setEnabled(False)
         self.build_pages()
-        self.refresh()
         self.verdict("Waiting for your game")
+        self.refresh()   # (after the verdict: an install that lost its .nup says so, or finds it)
         self.update_found.connect(self.offer_update)
         if self.game:
             self.check(self.game)
@@ -366,10 +368,54 @@ class Builder(QWidget):
             self.play()
 
     def primary(self):
-        if self.current:
+        if self.relink_offered:
+            self.relink_now()
+        elif self.current:
             self.play()
         else:
             self.start()
+
+    def read_stamp(self):
+        try:
+            lines = (self.folder / "wondershot_version.txt").read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            return {}
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def lost_nup(self, stamp):
+        """A direct-read install whose .nup is not where it says (the folder or the .nup moved, and the index names a path from
+        before): that .nup's place, else None"""
+        source = self.stamp_game(stamp)
+        return source if stamp.get("files") == "direct" and source and not source.is_file() else None
+
+    def check_relink(self):
+        """The .nup chosen is the very one a direct-read install was built from, though the install lost track of its own: the
+        big button is then Relink (nothing is built), not Rebuild. A different .nup stays a Rebuild"""
+        self.relink_ready = False
+        if self.valid and self.game.lower().endswith(".nup") and self.lost_nup(self.read_stamp()):
+            self.relink_ready = self.launcher.relink(self.folder, self.game, True)[0]
+        self.refresh_buttons()
+
+    def find_own_nup(self):
+        """The one .nup inside the install that is the very one it was built from is linked again, without a build. None, two or
+        too many files: nothing is chosen for the player"""
+        if self.relink_tried == self.folder or self.busy:
+            return
+        self.relink_tried = self.folder
+        found, said = self.launcher.relink(self.folder)
+        if found:
+            self.refresh()   # (the stamp names the .nup now: it becomes the chosen game when none is)
+        elif not self.game:
+            self.verdict(said.splitlines()[0] if said else "The .nup this install was built from was not found.", 2)
+
+    def relink_now(self):
+        found, said = self.launcher.relink(self.folder, self.game)
+        if not found:
+            QMessageBox.warning(self, "Wondershot Builder", said)
+            return
+        self.relink_ready = False
+        self.refresh()
+        self.verdict("Linked. Wondershot reads its files from your .nup again; nothing was built.", 1)
 
     def build_pages(self):
         progress = self.page()
@@ -489,6 +535,8 @@ class Builder(QWidget):
             if not self.game and source and source.exists():
                 self.game = str(source)
                 self.choose_files()
+            elif self.lost_nup(stamp):
+                self.find_own_nup()
         self.refresh_buttons()
         short(self.path, str(self.folder), max(320, self.width() - 470))
         short(self.workspace, str(self.work()), self.width() - 360)
@@ -539,13 +587,22 @@ class Builder(QWidget):
         changed = bool(files and files != self.files_choice()
                        or self.valid and source and source.resolve() != Path(self.game).resolve())
         self.current = installed and not outdated and not changed
+        # (the install lost track of its .nup, and the chosen one is the very one it was built from: link it, build nothing)
+        self.relink_offered = bool(self.relink_ready and installed and not outdated and self.valid)
+        # (a direct-read install whose .nup is not where it says, and no game chosen: say what to do instead of offering a rebuild)
+        lost = bool(installed and not outdated and not self.game and self.lost_nup(stamp))
         self.build.setText("BUILD WONDERSHOT" if not installed else "UPDATE WONDERSHOT" if outdated else
+                           "RELINK .NUP" if self.relink_offered else "CHOOSE YOUR .NUP" if lost else
                            "REBUILD WONDERSHOT" if changed else "PLAY")
         self.hint.setText("The first build takes a while (your PC recompiles the whole game). After that, just press Play." if not installed else
                           "Update recompiles only what changed." if outdated else
+                          "This is the .nup Wondershot was built from, but it is not where the install looks. Relink it: nothing is built."
+                          if self.relink_offered else
+                          "Wondershot cannot find the .nup it was built from. Choose it above: when it is the same game, it is linked "
+                          "again and nothing is built." if lost else
                           "Your choices differ from this install: rebuild to apply them." if changed else
                           "Wondershot is up to date.")
-        self.build.setEnabled(self.current or self.valid)
+        self.build.setEnabled(self.current or self.relink_offered or self.valid)
         self.strip.setText("Rebuild" if self.current else "Play")
         self.strip.setEnabled(not self.current or self.valid)
 
@@ -573,6 +630,8 @@ class Builder(QWidget):
             own = Path(self.game).resolve() if self.game.lower().endswith(".nup") else None
             if not (self.folder / "wonder").is_file() and any(
                     (p.name != "build-workspace" or not p.is_dir()) and not (own and (p == own or p in own.parents))
+                    # (a .nup alone is no clutter: putting it in a folder is how a player says the install goes there)
+                    and not (p.is_file() and p.suffix.lower() == ".nup")
                     for p in self.folder.iterdir()):
                 self.folder /= "Wondershot"
             previous = self.game
@@ -615,6 +674,7 @@ class Builder(QWidget):
         if self.busy:
             return
         self.game = str(path)
+        self.relink_ready = False
         self.choose_files()
         self.drop.setText("Your game")
         short(self.source, self.game, self.width() - 405)
@@ -718,6 +778,8 @@ class Builder(QWidget):
             line = self.verdict_line
             ok = not code and line.startswith("@@check ok ")
             self.verdict(line.removeprefix("@@check ok ").removeprefix("@@check bad ") or "Unable to check the game.", 1 if ok else 2)
+            if ok:
+                self.check_relink()
             return
         if self.file:
             self.file.close()

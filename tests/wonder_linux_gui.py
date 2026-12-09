@@ -172,6 +172,72 @@ with tempfile.TemporaryDirectory() as tmp:
     assert unpacked == ["game.nup", "main", "main.npdm", "wondershot_dlc.idx", "wondershot_romfs.idx"], unpacked
     print("DIRECT_NUP_PASS", flush=True)
 
+    # A direct-read install whose .nup moved (issue 52): the one .nup inside the folder that is the very one it was built from is
+    # linked again by itself; one chosen in the window is linked without a build when it is that one, and never another .nup.
+    def direct_install(folder, nup_file):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("wonder", "image.bin", "wonder_vk.so", "libSDL2-2.0.so.0"):
+            (folder / name).write_bytes(b"x")
+        made_from = launcher.builder.DirectSource(str(nup_file), str(folder))
+        made_from.write(str(folder))
+        made_from.nup.f.close()
+        (folder / "wondershot_version.txt").write_text(f"version=v0.1.1-alpha.70\ngame={made_from.stored_path(str(folder))}\nfiles=direct\n",
+                                                       encoding="utf-8")
+        return folder
+
+    def stamped(folder):
+        lines = (folder / "wondershot_version.txt").read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)["game"]
+
+    roms = temp / "roms é"
+    roms.mkdir()
+    made.standard(roms / "game.nup")
+    found_folder = direct_install(temp / "Found install", roms / "game.nup")
+    (found_folder / "games").mkdir()
+    (roms / "game.nup").replace(found_folder / "games" / "game.nup")
+    os.environ["XDG_CONFIG_HOME"] = str(temp / "config relink 1")
+    with patch.object(gui.Builder, "execute"):
+        window = gui.Builder(launcher, SimpleNamespace(out=found_folder, jobs=1), "dev", False)
+        assert stamped(found_folder) == "games/game.nup", stamped(found_folder)
+        assert Path(window.game) == found_folder / "games" / "game.nup", window.game
+        window.close()
+
+    made.standard(roms / "again.nup")
+    chosen_folder = direct_install(temp / "Chosen install", roms / "again.nup")
+    new_place = temp / "new roms" / "Super Mario Wonder.nup"
+    new_place.parent.mkdir()
+    (roms / "again.nup").replace(new_place)
+    other_game = temp / "another version.nup"
+    made.standard(other_game, seed=4)
+    os.environ["XDG_CONFIG_HOME"] = str(temp / "config relink 2")
+    window = gui.Builder(launcher, SimpleNamespace(out=chosen_folder, jobs=1), "v0.1.1-alpha.70", False)
+    assert not window.game and not window.valid and "not inside" in window.status.text(), window.status.text()
+    window.check(other_game)
+    wait(lambda: window.process is None)
+    assert not window.relink_offered and window.build.text() == "REBUILD WONDERSHOT", window.build.text()
+    window.check(new_place)
+    wait(lambda: window.process is None)
+    assert window.relink_offered and window.build.text() == "RELINK .NUP" and window.build.isEnabled(), window.build.text()
+    before = {p.name: p.read_bytes() for p in chosen_folder.iterdir() if p.is_file() and not p.name.endswith((".idx", ".txt"))}
+    with patch.object(window, "execute") as build:
+        window.primary()
+        build.assert_not_called()   # (nothing is built)
+    assert Path(stamped(chosen_folder)) == new_place, stamped(chosen_folder)
+    assert before == {p.name: p.read_bytes() for p in chosen_folder.iterdir() if p.is_file() and not p.name.endswith((".idx", ".txt"))}
+    assert window.build.text() == "PLAY", window.build.text()
+    window.close()
+
+    only_nup = temp / "Only a nup"
+    only_nup.mkdir()
+    made.standard(only_nup / "game.nup")
+    os.environ["XDG_CONFIG_HOME"] = str(temp / "config relink 3")
+    window = gui.Builder(launcher, SimpleNamespace(out=temp / "Elsewhere 2", jobs=1), "dev", False)
+    with patch.object(gui.QFileDialog, "getExistingDirectory", return_value=str(only_nup)):
+        window.change()
+    assert window.folder == only_nup.resolve(), window.folder   # (a .nup alone is no reason for a Wondershot subfolder)
+    window.close()
+    print("RELINK_PASS", flush=True)
+
     # The Builder only offers its update. An older game build is not rebuilt without a click either.
     old, new = "v0.1.1-alpha.52", "v0.1.1-alpha.53"
     (args.out / "wondershot_version.txt").write_text(f"version={old}\ngame={game}\nfiles=copy\n", encoding="utf-8")

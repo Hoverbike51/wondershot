@@ -55,7 +55,16 @@ mkdir -p ~/Games/Wondershot && cp "/path/to/game.nup" ~/Games/Wondershot/
 ./Wondershot-Builder-x86_64.AppImage --game ~/Games/Wondershot/game.nup --out ~/Games/Wondershot --game-files direct
 ```
 
-After moving the folder, `--play --out "/new/place"` still works. To build again by hand, point `--game` at the `.nup` in its new place and pass `--game-files direct` again.
+After moving the folder, `--play --out "/new/place"` still works: the game finds the `.nup` from its own folder, wherever you start it from, and nothing is rebuilt.
+
+If the `.nup` was **not** inside the folder when you built (the game then remembers where it was), or you moved the `.nup` into the folder afterwards, the game looks inside its own folder at start and takes the one `.nup` that is exactly the one it was built from (same size and same contents index, not just the same name). If there is none, or two, it says so instead of guessing. In the window, choose the `.nup`: when it is the one the install was built from, the big button reads **Relink .nup** and nothing is built. From the command line:
+
+```sh
+./Wondershot-Builder-x86_64.AppImage --relink --out "/new/place" --game "/path/to/game.nup"   # --game is optional: without it the .nup inside the folder is used
+./Wondershot-Builder-x86_64.AppImage --check-relink --out "/new/place" --game "/path/to/game.nup"   # only say whether it would work
+```
+
+Saves, settings, caches and the add-on content are not touched. A different `.nup` (another game version) is refused: use **Rebuild** for that. To build again by hand, point `--game` at the `.nup` in its new place and pass `--game-files direct` again.
 
 After a Builder update, the big button reads **Update Wondershot** while your game build is older. On the command line, `--play` rebuilds an older game build from the original dump path and game-files setting before playing. Keep the original dump available. If you moved it, run with `--game` and the original `--out` to set the new path. Updates leave saves in place.
 

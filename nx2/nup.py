@@ -664,6 +664,106 @@ class IndexedRomfs:
         return data
 
 
+# ---- the .nup an index names: found again inside a moved install, or linked to the one the player chooses ----
+# An index names its .nup relative to its own folder when the .nup is inside it, else by an absolute path. An absolute path goes
+# stale when the folder or the .nup moves. The .nup an index was made from is known without reading its 25 GB: its size and the
+# SHA-256 of its table of contents (which holds every file's own SHA-256), exactly what the game checks at its start. A .nup
+# is taken for another one only when it has both. host/romfs_index.c (find_in_folder) does the same search with the same limits.
+SCAN_SKIP = frozenset(("romfs", "dlc", "wide_ui", "cache", "cache.hdr-aside", "shader_overrides", "build-workspace",
+                       "logs", "user", "prompts", "mods"))   # (the install's own folders: the top of the install only)
+SCAN_DEPTH, SCAN_ENTRIES = 8, 50000
+
+
+def read_index_head(index_file):
+    """(the .nup's path as the index spells it, the .nup's size, its TOC's SHA-256) from an index's first bytes"""
+    try:
+        with open(long_path(index_file), "rb") as f:
+            head = f.read(INDEX_HEADER.size)
+            if len(head) < INDEX_HEADER.size:
+                raise BadIndex("%s is not a game files index" % index_file)
+            magic, version, _, _, size, toc, path_n, _ = INDEX_HEADER.unpack(head)
+            if magic != b"LSRI" or version != 1 or path_n > INDEX_MAX_PATH:
+                raise BadIndex("%s is not a game files index of this version" % index_file)
+            raw = f.read(path_n)
+    except OSError as error:
+        raise BadIndex("%s cannot be read (%s)" % (index_file, error.strerror or error)) from error
+    try:
+        return raw.decode("utf-8"), size, toc
+    except UnicodeDecodeError as error:
+        raise BadIndex("%s is damaged" % index_file) from error
+
+
+def index_nup_file(index_file, stored=None):
+    """Where the index's .nup is now: its stored path, from the index's own folder (not the working directory) when relative"""
+    if stored is None:
+        stored = read_index_head(index_file)[0]
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(index_file)), stored))
+
+
+def nup_matches(path, size, toc):
+    """Whether the file at path is the .nup an index was made from: a package of that size with that TOC hash"""
+    try:
+        with open(long_path(path), "rb") as f:
+            head = f.read(0x80)
+            return len(head) == 0x80 and head[:4] == b"NUP\x01" and head[24:56] == toc and os.fstat(f.fileno()).st_size == size
+    except OSError:
+        return False
+
+
+def find_nups(folder, size, toc):
+    """(the .nups inside folder that are the one an index was made from, whether every file was looked at). Links are not
+    followed (a game folder may hold a junction to a whole dump), and the install's own folders are not entered."""
+    found, seen = [], 0
+    stack = [(os.path.abspath(folder), 0)]
+    while stack:
+        here, depth = stack.pop()
+        try:
+            with os.scandir(long_path(here)) as entries:
+                entries = sorted(entries, key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > SCAN_ENTRIES:
+                return found, False
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_link(info):
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                if depth < SCAN_DEPTH and not (depth == 0 and entry.name.lower() in SCAN_SKIP):
+                    stack.append((os.path.join(here, entry.name), depth + 1))
+            elif (entry.name.lower().endswith(".nup") and stat.S_ISREG(info.st_mode) and info.st_size == size
+                  and nup_matches(os.path.join(here, entry.name), size, toc)):
+                found.append(os.path.join(here, entry.name))
+    return sorted(found), True
+
+
+def relink_index(index_file, nup_path):
+    """index_file made to name nup_path, with every other byte as it was: nothing is read from the .nup but its header, and
+    nothing is built again. Refused unless nup_path is the .nup the index was made from. Returns the path now stored."""
+    _, size, toc = read_index_head(index_file)
+    if not nup_matches(nup_path, size, toc):
+        raise BadIndex("%s is not the .nup this game folder was built from" % nup_path)
+    stored = index_nup_path(nup_path, os.path.dirname(os.path.abspath(index_file)))
+    raw_path = stored.encode("utf-8")
+    if len(raw_path) > INDEX_MAX_PATH:
+        raise BadIndex("the .nup's path is too long for the game: move it to a folder with a shorter path")
+    with open(long_path(index_file), "rb") as f:
+        raw = f.read()
+    old_n = struct.unpack_from("<I", raw, 0x38)[0]
+    head = bytearray(raw[:INDEX_HEADER.size])
+    struct.pack_into("<I", head, 0x38, len(raw_path))
+    data = bytes(head) + raw_path + bytes(-len(raw_path) % 8) + raw[INDEX_HEADER.size + (old_n + 7) // 8 * 8:]
+    part = index_file + ".part"
+    with open(long_path(part), "wb") as f:
+        f.write(data)
+    os.replace(long_path(part), long_path(index_file))
+    return stored
+
+
 def long_path(p):
     """(Windows) p as an extended-length path (\\\\?\\...), so a game folder whose deepest file passes 260 characters (MAX_PATH)
     still unpacks, links and is read (a 262-character path in Event\\EventSetting otherwise stops the build with
