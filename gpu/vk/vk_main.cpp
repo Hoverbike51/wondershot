@@ -2082,6 +2082,7 @@ const MkwVkRenderer* mkwvk_init(const MkwVkHost* h) {
         h->version < 36 ? offsetof(MkwVkHost, ab_value) :
         h->version < 41 ? offsetof(MkwVkHost, output_preview_request) :
         h->version < 46 ? offsetof(MkwVkHost, romfs_file) :
+        h->version < 47 ? offsetof(MkwVkHost, console_state) :
         sizeof(MkwVkHost);
     std::memcpy(&host_storage, h, std::min(sizeof(host_storage), copy_size));
     host = &host_storage;

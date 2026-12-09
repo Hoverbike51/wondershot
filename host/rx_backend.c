@@ -4,6 +4,7 @@
    renderer's functions, gpu/render, which is built no more), and nothing is drawn (logged). */
 #include "hos.h"
 #include "romfs.h"
+#include "hos_console.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -518,6 +519,7 @@ static const MkwVkHost vk_host = {
     host_wonder_wide_size,
     host_wonder_wide_ui,
     host_romfs_file, hos_lang_installed,   /* (version 46) */
+    hos_console_state, hos_console_set, hos_log_read,   /* (version 47, Wondershot: Debug > Show console, host/hos_console.c) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

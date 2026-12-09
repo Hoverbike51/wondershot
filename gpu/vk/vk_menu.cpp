@@ -60,6 +60,7 @@
 #include "../../host/hos_wide_size.h"   // (the widescreen picture's size, as host/hos_main.c works it out)
 #include "../../host/audio_output_devices.h"
 #include "monitor_choice.h"
+#include "menu/console.h"
 #include "menu/controller.h"   // (the host's report of what plays the controller, which Test vibration shows: #1633)
 #include "vk_fsr3.h"      // (the Upscaler row: whether AMD FSR 3.1 runs on this GPU)
 #include "vk_fsr3fi.h"    // (the Frame generation row: whether FSR 3.1 makes the frame)
@@ -5460,11 +5461,37 @@ void menu_rumble_tick() {
     if (was >= 0 && opts.rumble != was && menu_is_open() && host && host->version >= 32 && host->rumble_test) host->rumble_test();
     was = opts.rumble;
 }
+/// (Wondershot) Debug > Show console where the platform has no console to show (Linux): the log's last lines over the bottom of the
+/// picture (above the menu's prompt bar while the menu is open), the lines of the start included (gpu/vk/menu/console.cpp)
+static void draw_console_panel(ui::Ctx& c, bool menu_open) {
+    const float s = c.s, px = 13 * s, lh = 16 * s, pad = 8 * s;
+    const float bottom = (menu_open ? ui::prompt_bar_top(c) - 4 * s : c.h - c.safe);
+    const float left = c.safe, right = c.w - c.safe;
+    const int fit = (int)((c.h * 0.42f - 2 * pad) / lh);
+    const std::vector<std::string>& lines = console_panel_lines();
+    const int shown = std::max(1, std::min(fit, 24));
+    const int first = std::max(0, (int)lines.size() - shown);
+    const float h = 2 * pad + shown * lh;
+    const float top = bottom - h;
+    if (right - left < 80 * s || top < 0) return;
+    c.d->AddRectFilled(ImVec2(left, top), ImVec2(right, bottom), ui::rgba(8, 10, 14, 200), 6 * s);
+    c.d->PushClipRect(ImVec2(left + pad, top), ImVec2(right - pad, bottom), true);
+    float y = top + pad;
+    for (int i = first; i < (int)lines.size(); i++, y += lh) {
+        const std::string& t = lines[i];
+        const bool bad = t.find("[error]") != std::string::npos || t.find("FATAL") != std::string::npos;
+        const bool warn = !bad && t.find("[warn]") != std::string::npos;
+        c.d->AddText(c.f.strong, px, ImVec2(left + pad, y), bad ? ui::rgba(255, 120, 110) : warn ? ui::rgba(255, 200, 60) : ui::rgba(226, 230, 238),
+                     t.c_str(), t.c_str() + t.size());
+    }
+    c.d->PopClipRect();
+}
 void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int colour_vision) {
     const bool start = startup_on.load(std::memory_order_acquire);
     const bool fps = opts.show_fps && !start;   // (no game frames yet: not "0 FPS" over the start-up screen)
     const bool open = open_now.load(std::memory_order_relaxed);
-    if (!start && !fps && !open) {   // (nothing shows: no ImGui frame, no render pass)
+    const bool panel = console_panel_on();   // (Debug > Show console on a platform with no console of its own)
+    if (!start && !fps && !open && !panel) {   // (nothing shows: no ImGui frame, no render pass)
         // (but a new window size or Menu size since the last bake: one frame with nothing drawn that bakes the menu's glyphs
         // and measures its page for the new size, so the next open has no hitch whatever was resized while nothing showed)
         if (prebake_needed(w, h) && ui::begin(w, h)) {
@@ -5489,6 +5516,7 @@ void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, in
     if (start) draw_startup(c);   // (under the menu)
     if (open) draw_menu(c);
     if (fps) draw_fps(c, open);
+    if (panel) console_panel_pull(), draw_console_panel(c, open);
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (Dear ImGui records into cmd directly, its backend through its own pointers: what this thread recorded through vk_work.h reaches cmd first)
     ui::record(cmd, index, w, h, colour_vision);
 }
@@ -5496,11 +5524,13 @@ void menu_record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, in
 void menu_record_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h) {
     const bool open = open_now.load(std::memory_order_relaxed);
     const bool fps = opts.show_fps && !startup_on.load(std::memory_order_acquire);
-    if (!open && !fps) return;
+    const bool panel = console_panel_on();
+    if (!open && !fps && !panel) return;
     if (!ui::begin(w, h)) return;
     ui::Ctx c = ui_ctx(w, h);
     if (open) draw_menu(c);
     if (fps) draw_fps(c, open);
+    if (panel) console_panel_pull(), draw_console_panel(c, open);
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (Dear ImGui records into cmd directly, its backend through its own pointers: what this thread recorded through vk_work.h reaches cmd first)
     ui::record_to(cmd, image, view, w, h);
 }

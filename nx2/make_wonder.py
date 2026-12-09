@@ -674,6 +674,7 @@ def tool_env(tools, work, exefs, romfs):
         "OOT_EXEFS": exefs,
         "OOT_ROMFS": romfs,
         "OOT_WORK": work,
+        "RX_GUI_EXE": "1",   # (no console window: host/hos_console.c attaches to a terminal that started the game, or shows its own on request)
     })
     if os.path.isdir(os.path.join(tools, "wgpu-native")):
         env["WGPU_NATIVE"] = os.path.join(tools, "wgpu-native")

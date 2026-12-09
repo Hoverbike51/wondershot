@@ -5,6 +5,7 @@
    there. TPIDRRO_EL0 (thread-local region): 0x200 bytes; the SDK's nn::os keeps the current ThreadType* at
    +0x1F8, so lifted SDK code that reads it inline finds the same thread the HLE knows. */
 #include "hos.h"
+#include "hos_console.h"
 #include "hos_crash_record.h"
 #include "hos_report_prefixes.h"
 #include "log_redact.h"
@@ -225,12 +226,12 @@ static void log_write(char **lines, int n) {
             free(lines[i]);
         }
         log_write_file(all, total);
-        fwrite(all, 1, total, stderr);
+        hos_err_write(all, total);
         free(all);
     } else {   /* (one line, or no memory for the batch: line by line) */
         for (int i = 0; i < n; i++) {
             log_write_file(lines[i], strlen(lines[i]));
-            fputs(lines[i], stderr);
+            hos_err_write(lines[i], strlen(lines[i]));
             free(lines[i]);
         }
     }
@@ -378,6 +379,7 @@ static void hos_vlog(int level, const char *fmt, va_list ap) {
     snprintf(raw, sizeof raw, "[hos %s] %s%s\n", cur ? cur->name : "host", log_level_tag(level), buf);
     /* (longshot) the player's user name out before anything has the line: players send their log in (host/log_redact.h) */
     hos_log_redact(line, sizeof line, raw);
+    hos_console_note(line, strlen(line));   /* (Wondershot: kept for Debug > Show console, whatever the run's stderr is: host/hos_console.c) */
     extern volatile int hos_control_on;   /* (control.c: log lines for its subscribers) */
     if (hos_control_on) {
         void hos_control_log(const char *line);
@@ -387,8 +389,7 @@ static void hos_vlog(int level, const char *fmt, va_list ap) {
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
     log_write_file(line, strlen(line));
 #endif
-    fputs(line, stderr);
-    fflush(stderr);
+    hos_err_write(line, strlen(line));
 }
 
 void hos_log(const char *fmt, ...) {
@@ -422,11 +423,11 @@ void hos_fatal(Ctx *c, const char *fmt, ...) {
     if (c) snprintf(line + length, sizeof line - length, " (lr %#llx sp %#llx)\n",
                     (unsigned long long)c->x[30], (unsigned long long)c->x[31]);
     else snprintf(line + length, sizeof line - length, "\n");
+    hos_console_note(line, strlen(line));
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
     log_write_file(line, strlen(line));
 #endif
-    fputs(line, stderr);
-    fflush(stderr);
+    hos_err_write(line, strlen(line));
     void hos_backtrace(void), hos_hostcall_stats(void);
     hos_backtrace();
     hos_hostcall_stats();

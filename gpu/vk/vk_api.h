@@ -6,6 +6,7 @@
    carries Eden's shader recompiler (gpu/vk/eden, SPIR-V back end) and sirit. */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "../render/rx_nvn.h"   /* (the NVN objects and command records: C) */
@@ -14,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MKWVK_API_VERSION 46
+#define MKWVK_API_VERSION 47
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };
@@ -398,6 +399,14 @@ typedef struct MkwVkHost {
     int64_t (*romfs_file)(const char *path, void *buf, int64_t cap);
     /* Version 46: whether the game's files have a language's texts and voices (host/game_language.h). */
     int (*lang_installed)(int index);
+    /* Version 47 (Wondershot): the Debug tab's Show console (host/hos_console.h). console_state: HOS_CONSOLE_* bits (REAL: the
+       platform has a console to show; SHOWN; FIXED: a terminal the game was started from, never hidden), 0 on a platform
+       without one, where the renderer draws the log in a panel. console_set shows or hides the game's own console and returns
+       the state after. log_read copies the log's lines kept in memory (the last 256 KiB, the start of the run included) from
+       *pos on, moves *pos past them and returns their size. */
+    int (*console_state)(void);
+    int (*console_set)(int on);
+    size_t (*log_read)(uint64_t *pos, char *out, size_t cap);
 } MkwVkHost;
 /* (version 35) a cheat's kind: a heading (no opcodes), a data cheat (switched), a master cheat (always on), not supported (note) */
 enum { MKWVK_CHEAT_HEADING, MKWVK_CHEAT_DATA, MKWVK_CHEAT_MASTER, MKWVK_CHEAT_UNSUPPORTED };
