@@ -7,6 +7,7 @@ namespace yoshi_colour {
 
 struct Texel { uint64_t hash; uint16_t width, height; uint8_t variant; Kind kind; };
 inline constexpr Texel kTextures[] = {   // (sorted by hash)
+    {0x021355a2e8d4221cull, 512, 512, 3, Skin},   // JumpUniSuperBodyMat_Alb.10
     {0x02346005d4be38f7ull, 256, 256, 3, Standee},   // KakashiYoshiBlue05
     {0x03cfbf8057324bb5ull, 128, 128, 1, Face},   // YoshiFaceMat_Alb.1
     {0x04e2fa0e90171e52ull, 512, 512, 3, Face},   // YoshiFaceMat_Alb.7
@@ -22,9 +23,11 @@ inline constexpr Texel kTextures[] = {   // (sorted by hash)
     {0x158c5ebd1466019bull, 300, 300, 1, Icon},   // CharaImgBridgeYoshiRed
     {0x18aa55cae3708e49ull, 320, 320, 1, Icon},   // IconPlayerBridgeYoshiRed
     {0x18cc63204ef8acf1ull, 512, 512, 1, Skin},   // YoshiBallEyelidMat_Alb.01
+    {0x18d47c58e7220435ull, 512, 512, 3, Skin},   // JumpUniBodyMat_Alb.10
     {0x19e08265bd6419f3ull, 256, 256, 0, Face},   // YoshiBallFaceMat_Alb.00
     {0x1aeb9d89300bebe3ull, 512, 512, 2, Face},   // YoshiFaceMat_Alb.2
     {0x1c5423285b39592full, 256, 256, 2, Standee},   // KakashiYoshiYellow00
+    {0x1d4a44da6507d01eull, 512, 512, 1, Skin},   // JumpUniSuperBodyMat_Alb.8
     {0x20801cfab3de24b9ull, 512, 512, 3, Skin},   // YoshiKuriboEggMat_Alb.3
     {0x20946e726215c997ull, 320, 320, 0, Icon},   // IconPlayerYoshiGreen
     {0x222261b4ec79e1fdull, 256, 256, 3, Standee},   // KakashiYoshiBlue09
@@ -38,6 +41,7 @@ inline constexpr Texel kTextures[] = {   // (sorted by hash)
     {0x2b23dbd0225f5a59ull, 512, 512, 1, Skin},   // YoshiBallBodyMat_Alb.01
     {0x2b67538953b21cc2ull, 512, 512, 0, Face},   // YoshiBalloonFaceMat_Alb.0
     {0x2bf6c18dee7fd66eull, 256, 256, 1, Board},   // YoshiRed02_BoardMat_Alb
+    {0x2d04598909112467ull, 512, 512, 2, Skin},   // JumpUniBodyMat_Alb.9
     {0x30ab754b902330edull, 256, 256, 3, Standee},   // KakashiYoshiBlue02
     {0x336fbddcf8edfd81ull, 320, 320, 2, Icon},   // IconPlayerYoshiYellow
     {0x337a8b7c44c9a071ull, 128, 128, 1, Skin},   // YoshiBodyMat_Alb.1
@@ -62,6 +66,7 @@ inline constexpr Texel kTextures[] = {   // (sorted by hash)
     {0x4cf2029e7badcef1ull, 256, 256, 2, Board},   // YoshiYellow04_BoardMat_Alb
     {0x50f880dcfbf80c9aull, 256, 256, 3, Standee},   // KakashiYoshiBlue08
     {0x53132f4ee673c5c5ull, 300, 300, 1, Portrait},   // CharaImgYoshiRed
+    {0x547afc8921adfabbull, 512, 512, 2, Skin},   // JumpUniSuperBodyMat_Alb.9
     {0x5573ad83d0149068ull, 320, 320, 1, Icon},   // IconPlayerYoshiRed
     {0x569d570008c13c31ull, 256, 256, 0, Plain},   // KakashiYoshiGreen11
     {0x58ec782f38f8107dull, 256, 256, 2, Board},   // YoshiYellow11_BoardMat_Alb
@@ -93,6 +98,7 @@ inline constexpr Texel kTextures[] = {   // (sorted by hash)
     {0x7a569947b54c4f0aull, 512, 512, 2, Skin},   // YoshiBalloonBodyMat_Alb.2
     {0x7a9926ae26807091ull, 256, 256, 1, Board},   // YoshiRed04_BoardMat_Alb
     {0x7b4556b939a060f1ull, 300, 300, 3, Portrait},   // CharaImgYoshiBlue
+    {0x7d26d289829ad96dull, 512, 512, 0, Skin},   // JumpUniSuperBodyMat_Alb.7
     {0x7d81e62a6d3a2758ull, 256, 256, 3, Plain},   // KakashiYoshiBlue10
     {0x7e19b1a76d421ddbull, 128, 128, 3, Skin},   // YoshiBodyMat_Alb.3
     {0x7e61a7d75b772f58ull, 400, 400, 0, Glow},   // IconDummyKakashiYoshiGreen01
@@ -153,6 +159,7 @@ inline constexpr Texel kTextures[] = {   // (sorted by hash)
     {0xc59f5abbda603919ull, 256, 256, 0, Board},   // YoshiGreen07_BoardMat_Alb
     {0xc6bf16e626d2a7e1ull, 512, 512, 1, Skin},   // YoshiParachuteMat_Alb.1
     {0xc6dc352094f29cb9ull, 256, 256, 2, Board},   // YoshiYellow06_BoardMat_Alb
+    {0xc8c8d50b35b82a5aull, 512, 512, 0, Skin},   // JumpUniBodyMat_Alb.7
     {0xcb3a0c409bfb4c37ull, 256, 256, 0, Board},   // YoshiGreen11_BoardMat_Alb
     {0xcb4e82884251c1d6ull, 256, 256, 1, Standee},   // KakashiYoshiRed07
     {0xcf2f3dd0f696b5e8ull, 512, 512, 3, Emblem},   // FlagMiddleSymbolMat_Alb.11
@@ -183,6 +190,7 @@ inline constexpr Texel kTextures[] = {   // (sorted by hash)
     {0xf6b566d8ba6a385eull, 256, 256, 2, Board},   // YoshiYellow08_BoardMat_Alb
     {0xf8104403b0ed11a9ull, 512, 512, 2, Skin},   // YoshiBallBodyMat_Alb.02
     {0xf97f57181f56101full, 256, 256, 1, Standee},   // KakashiYoshiRed03
+    {0xf985731fea769f4full, 512, 512, 1, Skin},   // JumpUniBodyMat_Alb.8
     {0xf9ed69d7b755cad9ull, 512, 512, 3, Skin},   // YoshiBodyMat_Alb.3
     {0xfa9196158ac3b684ull, 512, 512, 0, Skin},   // YoshiKuriboEggMat_Alb.0
     {0xff07f7c7cf2251ccull, 256, 256, 0, Standee},   // KakashiYoshiGreen01

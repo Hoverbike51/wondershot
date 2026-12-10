@@ -61,7 +61,7 @@ NX2_RT = os.path.join(kit.HERE, "rt")
 HOST = os.path.join(kit.HERE, "..", "host")
 OPUS = os.path.join(kit.HERE, "..", "third_party", "opus")
 ZSTD = os.path.normpath(os.path.join(kit.HERE, "..", "third_party", "zstd", "lib"))
-ZSTD_HOST = ("prompts.c", "hos_zstd.c", "zs.c", "oot_heart_containers.c")   # (the host files that use it: a mod's size table; the game's
+ZSTD_HOST = ("prompts.c", "hos_zstd.c", "zs.c", "oot_heart_containers.c", "wonder_palette.c")   # (the host files that use it: a mod's size table; the game's
 # stream decode; the mods' packs; the boss heart containers' ids, read from the map files for the Discord status)
 OBJ_CACHE = os.path.join(kit.WORK, "objcache")
 # (LONGSHOT_OBJ_STORE: one store of objects for every work folder, nx2/object_store.py. Its folder for this work folder's compiler
@@ -1966,12 +1966,17 @@ def main():
         for rel in open(os.path.join(OPUS, "sources.txt")).read().split():
             jobs.append((cc, os.path.join(OPUS, rel), os.path.join(obj_dir, "opus_" + rel.replace("/", "_")[:-2] + ".o"),
                          oflags, b"opus-1.5.2" + tp_deps))
-    # zstd's decoder (as in the Vulkan back end): host/prompts.c reads a mod's resource size table to merge the prompts' into it,
-    # host/hos_zstd.c decodes the game's streams with it (HOS_NATIVE_ZSTD)
+    # Use the same full vendored Zstd as the renderer, once in the host. The encoder is needed
+    # for virtual cosmetic resources; all existing host decoders use its compatible API.
     if host_srcs:
-        jobs += zstd_jobs(cc, target() + THIRD_PARTY_CPU + ["-O2", "-g0", "-DNDEBUG", "-Wno-everything", "-DZSTD_DISABLE_ASM",
-                                                            "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_MULTITHREAD=0"], obj_dir, "zstd_",
-                          tp_deps)
+        zbic_host = os.path.join(kit.ROOT, "third_party", "zbic")
+        zbic_headers = b"".join(open(os.path.join(zbic_host, f), "rb").read()
+                                for f in ("zstd.h", "zstd_errors.h"))
+        jobs.append((cc, os.path.join(zbic_host, "zstd.c"), os.path.join(obj_dir, "host_zstd_full.o"),
+                     target() + THIRD_PARTY_CPU + ["-O2", "-g0", "-DNDEBUG", "-Wno-everything",
+                                                  "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0",
+                                                  "-DZSTD_MULTITHREAD=0", "-I" + zbic_host],
+                     tp_deps + zbic_headers))
     # the Vulkan back end, a DLL of its own (the only renderer): CPM cache, LONGSHOT_*_HEADERS, or system includes
     vk_jobs = []
     vk_headers, spirv_headers, vma_headers = vulkan_headers()

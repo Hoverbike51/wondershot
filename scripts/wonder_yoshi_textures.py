@@ -5,7 +5,7 @@ For each one, the XXH64 of its top level's bytes as the game holds them (tiled A
 and what kind of picture. Hashes only: no game data is in the header or the repository. Run by a developer when the
 supported game version changes:
 
-    python scripts/wonder_yoshi_textures.py --game <dump with romfs and dlc/romfs>
+    python scripts/wonder_yoshi_textures.py --game <dump with romfs and dlc or dlc/romfs>
 
 Needs the zstandard package.
 """
@@ -114,6 +114,12 @@ def textures(data):
 
 def model(name):
     """(variant, kind) of a model's texture, or None"""
+    # PlayerJumpUni[Super]Anm's YoshiGreen/Red/Yellow/Blue texture
+    # animations bind body 7/8/9/10, respectively. Neither the spike nor
+    # eye textures should change (some are shared by several players).
+    found = re.fullmatch(r"JumpUni(?:Super)?BodyMat_Alb\.(7|8|9|10)", name)
+    if found:
+        return int(found[1]) - 7, "Skin"
     found = re.fullmatch(r"Yoshi\w*?(Body|Face|Eyelid|Parachute|Egg)Mat_Alb\.(\d+)", name)
     if found:
         return int(found[2]) % 4, "Face" if found[1] == "Face" else "Skin"
@@ -143,7 +149,10 @@ def picture(name):
 
 
 def collect(romfs):
-    models = ("PlayerYoshi*", "PlayerBall*", "PlayerRubberBall*", "PlayerKuribo*", "KakashiTexYoshi*", "ObjectFlagMiddle",
+    # Generic transformation resources can contain Yoshi-specific, variant-indexed albedo
+    # textures. model() still rejects shared surfaces, eyes, and material maps.
+    models = ("PlayerYoshi*", "PlayerBall*", "PlayerRubberBall*", "PlayerKuribo*", "PlayerBlockSink*",
+              "PlayerJumpUni*", "PlayerSlimeBody*", "KakashiTexYoshi*", "ObjectFlagMiddle",
               "ObjectGoalFlag", "ObjectBlockChara")
     for pattern in models:
         for path in glob.glob(os.path.join(romfs, "Model", pattern + ".bfres.zs")):
@@ -160,15 +169,22 @@ def collect(romfs):
                     yield picture, member
 
 
+def romfs_roots(game):
+    """Base game and the two extracted DLC layouts supported by the Builder."""
+    for sub in ("romfs", os.path.join("dlc", "romfs"), "dlc"):
+        root = os.path.join(game, sub)
+        if os.path.isdir(os.path.join(root, "Model")):
+            yield root
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--game", required=True, help="the dump's folder (romfs, and dlc/romfs)")
+    ap.add_argument("--game", required=True, help="the dump's folder (romfs and optionally dlc or dlc/romfs)")
     ap.add_argument("--out", default=os.path.join(ROOT, "gpu", "vk", "yoshi_textures.h"))
     a = ap.parse_args()
     found = {}   # (hash, width, height) -> (variant, kind, name)
-    for sub in ("romfs", os.path.join("dlc", "romfs")):
-        romfs = os.path.join(a.game, sub)
-        for classify, data in collect(romfs) if os.path.isdir(romfs) else ():
+    for romfs in romfs_roots(a.game):
+        for classify, data in collect(romfs):
             for name, width, height, _, pixels in textures(data):
                 what = classify(name)
                 if not what:

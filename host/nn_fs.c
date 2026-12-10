@@ -8,6 +8,7 @@
    of guest threads can read one file at once. Results: switchbrew "Error codes" (module 2 = fs). */
 #include "hos.h"
 #include "romfs.h"
+#include "wonder_palette.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -247,6 +248,8 @@ typedef struct {
     SaveWrite *save;
 #endif
     HosRomfsFile *rom;   /* (a file of a direct-read build's .nup: h is none) */
+    uint8_t *morph;      /* (an optional private in-memory replacement for a cosmetic resource) */
+    size_t morph_size;
     HANDLE h; int writable; HANDLE find; WIN32_FIND_DATAA fd; int find_done, is_dir; char path[HOS_FS_PATH];
     ExtraEntry *extras; int nextras, extra_pos;
 } Handle;
@@ -574,6 +577,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
       char alt[HOS_FS_PATH];
       if (!want_write && hos_ultrawide_redirect(g, alt, sizeof alt)) snprintf(path, sizeof path, "%s", alt); }
     if (!want_write && hos_blank_cached_icon(g, path)) { if (away) hos_vcore_back(); RET(R_PATH_NOT_FOUND); return; }
+    int from_overlay = 0;
     {   /* HOS_FS_OVERLAY=<folder> (a test): a file of the game's data found there is read in place of the game's own */
         /* (read once: every OpenFile asked the environment; one atomic pointer, "" until read, so a thread sees the
            value or reads it itself) */
@@ -591,6 +595,7 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
             char alt[HOS_FS_PATH];
             snprintf(alt, sizeof alt, "%s/%s", ov, rel + 2);
             if (GetFileAttributesA(alt) != INVALID_FILE_ATTRIBUTES) {
+                from_overlay = 1;
                 hos_log("fs: OpenFile(%s): from the overlay", g);
                 snprintf(path, sizeof path, "%s", alt);
             }
@@ -611,6 +616,24 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
         if (!save) __atomic_sub_fetch(&save_writes_open, 1, __ATOMIC_RELEASE);
     }
 #endif
+    uint8_t *morph = NULL;
+    size_t morph_size = 0;
+    if (!from_overlay && !want_write && !strcmp(g, WONDER_MORPH_PATH)) {
+        LARGE_INTEGER file_size = {0};
+        const uint64_t n = rom ? hos_romfs_file_size(rom) :
+            h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &file_size) && file_size.QuadPart > 0
+            ? (uint64_t)file_size.QuadPart : 0;
+        uint8_t *compressed = n && n <= WONDER_MORPH_INPUT_LIMIT ? malloc((size_t)n) : NULL;
+        if (compressed) {
+            OVERLAPPED ov = {0};
+            DWORD got = 0;
+            if (rom ? hos_romfs_file_read(rom, 0, compressed, n) == (int64_t)n :
+                    ReadFile(h, compressed, (DWORD)n, &got, &ov) && got == n)
+                morph = hos_wonder_morph_frame(g, compressed, (size_t)n, &morph_size);
+            free(compressed);
+        }
+        if (morph) hos_log("wonder: Hoppycat morph uses custom Yoshi body colours");
+    }
     if (away) hos_vcore_back();
     if (h == INVALID_HANDLE_VALUE && !rom) {
         if (hos_trace || fs_trace()) hos_log("fs: OpenFile(%s): not found", g);
@@ -620,6 +643,8 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
     Handle *fh = (Handle *)calloc(1, sizeof *fh);
     fh->h = h;
     fh->rom = rom;
+    fh->morph = morph;
+    fh->morph_size = morph_size;
     fh->writable = want_write;
 #ifndef _WIN32
     fh->save = save;
@@ -656,7 +681,13 @@ static uint64_t read_at(Ctx *c, uint64_t id, int64_t off, uint64_t buf, uint64_t
         *oom = 1;
         return 0;
     }
-    if (fh->rom) {   /* (a positional read from the .nup, or from its decoded copy: no lock) */
+    if (fh->morph) {
+        if (off >= 0 && (uint64_t)off < fh->morph_size) {
+            const size_t available = fh->morph_size - (size_t)off;
+            done = size < available ? size : available;
+            if (done) memcpy(GP(buf), fh->morph + off, (size_t)done);
+        }
+    } else if (fh->rom) {   /* (a positional read from the .nup, or from its decoded copy: no lock) */
         const int64_t got = off < 0 ? 0 : hos_romfs_file_read(fh->rom, (uint64_t)off, GP(buf), size);
         if (got < 0) hos_log("fs: read %s at %lld: the .nup could not be read", fh->path, (long long)off);
         done = got > 0 ? (uint64_t)got : 0;
@@ -703,7 +734,8 @@ HLE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE) {
 HLE(_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE) {
     LARGE_INTEGER sz = {0};   /* (longshot: a folder's handle has no size: 0, not the host stack's bytes) */
     const Handle *sized = get_handle(c, ARG(1));
-    if (sized->rom) sz.QuadPart = (LONGLONG)hos_romfs_file_size(sized->rom);
+    if (sized->morph) sz.QuadPart = (LONGLONG)sized->morph_size;
+    else if (sized->rom) sz.QuadPart = (LONGLONG)hos_romfs_file_size(sized->rom);
     else GetFileSizeEx(sized->h, &sz);
     G64(ARG(0)) = (uint64_t)sz.QuadPart;
     RET(0);
@@ -771,6 +803,7 @@ HLE(_ZN2nn2fs9CloseFileENS0_10FileHandleE) {
     else CloseHandle(fh->h);
     if (fh->writable) __atomic_sub_fetch(&writes_open, 1, __ATOMIC_RELAXED);
     free_handle(ARG(0));
+    free(fh->morph);
     free(fh);
 }
 

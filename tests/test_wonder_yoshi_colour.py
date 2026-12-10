@@ -144,6 +144,35 @@ class YoshiColourTest(unittest.TestCase):
         body = src.split('enum Kind : uint8_t {')[1].split('};')[0]
         self.assertEqual(tuple(re.findall(r'^\s*(\w+),', body, re.M)), T.KINDS)
 
+    def test_hoppycat_colours_match_material_animations(self):
+        header = (ROOT / 'gpu' / 'vk' / 'yoshi_textures.h').read_text(encoding='utf-8')
+        for form in ('JumpUni', 'JumpUniSuper'):
+            for variant in range(4):
+                name = f'{form}BodyMat_Alb.{7 + variant}'
+                self.assertEqual(T.model(name), (variant, 'Skin'))
+                self.assertRegex(header, rf', {variant}, Skin\}},\s*// {re.escape(name)}\n')
+                self.assertIsNone(T.model(f'{form}SpikeMat_Alb.{7 + variant}'))
+            self.assertIsNone(T.model(f'{form}BodyMat_Alb.6'))
+            self.assertIsNone(T.model(f'{form}BodyMat_Alb.11'))
+
+    def test_game_and_dlc_dump_layouts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp, sub) for sub in ('romfs', 'dlc/romfs', 'dlc')]
+            for path in paths:
+                (path / 'Model').mkdir(parents=True, exist_ok=True)
+            self.assertEqual([Path(root) for root in T.romfs_roots(tmp)], paths)
+
+    def test_transformation_lookup_remains_variant_specific(self):
+        header = (ROOT / 'gpu' / 'vk' / 'yoshi_textures.h').read_text(encoding='utf-8')
+        for material in ('YoshiBallBody', 'YoshiBallFace', 'YoshiBallEyelid',
+                         'YoshiBalloonBody', 'YoshiBalloonFace', 'YoshiKuriboEgg', 'YoshiParachute'):
+            variants = {int(v) for v in re.findall(r', ([0-3]), (?:Skin|Face)\},\s*// ' + material + r'Mat_Alb\.', header)}
+            self.assertEqual(variants, set(range(4)), material)
+        # No variant suffix means pixel identity doesn't tell us which player is using it.
+        for material in ('YoshiBlockSinkFace', 'YoshiNose', 'YoshiSlimeBody', 'YoshiSlimeEyeBody',
+                         'JumpUniBody', 'SlimeBody'):
+            self.assertIsNone(T.model(material + 'Mat_Alb'))
+
     def test_pictures(self):
         self.assertEqual(T.picture('CharaImgYoshiRed^w'), (1, 'Portrait'))
         self.assertEqual(T.picture('KakashiYoshiYellow11'), (2, 'Plain'))
