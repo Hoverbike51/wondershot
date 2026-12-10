@@ -73,6 +73,26 @@ class BuilderUpdateTests(unittest.TestCase):
         self.assertEqual((self.app / "WondershotBuilder.exe").read_bytes(), b"old Builder")
         self.assertEqual(list(installed.parent.parent.iterdir()), [installed.parent])
 
+    def test_download_retries_if_another_update_removes_empty_staging_root(self):
+        payload = package()
+        temporary = tempfile.TemporaryDirectory
+        calls = []
+
+        def racing_directory(*args, **kw):
+            root = Path(kw["dir"])
+            calls.append(root)
+            if len(calls) == 1:
+                root.rmdir()
+            return temporary(*args, **kw)
+
+        with (patch.object(wonder, "github_json", return_value=release(payload)),
+              patch.object(wonder.urllib.request, "urlopen", return_value=Download(payload)),
+              patch.object(tempfile, "TemporaryDirectory", side_effect=racing_directory),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            wonder.install_builder(str(self.tools), NEW)
+        self.assertEqual(calls, [self.base / "WondershotBuilder-updates"] * 2)
+        self.assertTrue(Path(out.getvalue().splitlines()[-1].removeprefix("@@builder-ready ")).is_file())
+
     def test_checksum_failure_keeps_previous_builder(self):
         payload = package()
         damaged = bytes([payload[0] ^ 1]) + payload[1:]

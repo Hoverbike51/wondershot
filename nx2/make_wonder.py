@@ -424,8 +424,17 @@ def install_builder(tools, tag):
     root = os.path.dirname(app)
     if os.path.basename(root) != "WondershotBuilder-updates":
         root = os.path.join(root, "WondershotBuilder-updates")
-    os.makedirs(root, exist_ok=True)
-    with TemporaryDirectory(prefix="download-", dir=root) as temp:
+    # A finishing Builder can remove the empty staging root between mkdir and mkdtemp.
+    # Once our download directory exists, its non-recursive cleanup cannot remove it.
+    for attempt in range(3):
+        os.makedirs(root, exist_ok=True)
+        try:
+            download = TemporaryDirectory(prefix="download-", dir=root)
+            break
+        except FileNotFoundError:
+            if attempt == 2:
+                raise
+    with download as temp:
         archive = os.path.join(temp, "builder.zip")
         req = urllib.request.Request(url, headers={"User-Agent": "WondershotBuilder"})
         digest, got = hashlib.sha256(), 0

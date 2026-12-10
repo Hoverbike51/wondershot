@@ -33,23 +33,40 @@ static class BuilderUpdate
             var install = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
             var root = Path.GetDirectoryName(install)!;
             if (Path.GetFileName(root) != "WondershotBuilder-updates") root = Path.Combine(root, "WondershotBuilder-updates");
-            // Delete only a sibling update download that records this exact installation.
-            if (!string.Equals(Path.GetDirectoryName(source), root, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(source, install, StringComparison.OrdinalIgnoreCase) ||
-                (File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0 ||
-                !string.Equals(File.ReadAllText(Path.Combine(source, "builder_update_target.txt")), install,
-                               StringComparison.OrdinalIgnoreCase)) return;
+            if (!IsStagedDownload(source, root, install)) return;
             _ = Task.Run(() =>
             {
                 try
                 {
                     try { using var updater = Process.GetProcessById(pid); if (!updater.WaitForExit(120_000)) return; }
                     catch (ArgumentException) { } // It has already exited.
-                    Directory.Delete(source, recursive: true);
+                    RemoveStagedDownload(source, root, install);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { }
             });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+    }
+
+    // Delete only a sibling update download that records this exact installation.
+    static bool IsStagedDownload(string source, string root, string install) =>
+        string.Equals(Path.GetDirectoryName(source), root, StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(source, install, StringComparison.OrdinalIgnoreCase) &&
+        (File.GetAttributes(root) & FileAttributes.ReparsePoint) == 0 &&
+        (File.GetAttributes(source) & FileAttributes.ReparsePoint) == 0 &&
+        string.Equals(File.ReadAllText(Path.Combine(source, "builder_update_target.txt")), install,
+                      StringComparison.OrdinalIgnoreCase);
+
+    internal static void RemoveStagedDownload(string source, string root, string install)
+    {
+        // Recheck the temporary paths after the old updater has let go of its files.
+        if (!IsStagedDownload(source, root, install)) return;
+        Directory.Delete(source, recursive: true);
+
+        // Only remove an empty staging root. It may contain another Builder's download,
+        // an older portable installation, or files that the user put there.
+        try { Directory.Delete(root, recursive: false); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }

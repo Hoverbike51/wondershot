@@ -60,6 +60,45 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(self.image.read_bytes(), HEADER + b"old")
             self.assertEqual(list(self.folder.iterdir()), [self.image])
 
+    def test_success_removes_an_empty_legacy_staging_folder(self):
+        staging = self.folder / "WondershotBuilder-updates"
+        staging.mkdir()
+        with patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(DATA)):
+            app.install(self.image, app.latest([release()], OLD))
+        self.assertEqual(self.image.read_bytes(), DATA)
+        self.assertEqual(list(self.folder.iterdir()), [self.image])
+
+    def test_success_leaves_nonempty_staging_alone(self):
+        staging = self.folder / "WondershotBuilder-updates"
+        staging.mkdir()
+        other = staging / "other download"
+        other.write_bytes(b"keep")
+        with patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(DATA)):
+            app.install(self.image, app.latest([release()], OLD))
+        self.assertEqual(other.read_bytes(), b"keep")
+        self.assertEqual(self.image.read_bytes(), DATA)
+        self.assertEqual(set(self.folder.iterdir()), {self.image, staging})
+
+    def test_invalid_update_does_not_remove_legacy_staging(self):
+        staging = self.folder / "WondershotBuilder-updates"
+        staging.mkdir()
+        with patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(DATA[:-1])):
+            with self.assertRaisesRegex(ValueError, "verification"):
+                app.install(self.image, app.latest([release()], OLD))
+        self.assertEqual(self.image.read_bytes(), HEADER + b"old")
+        self.assertEqual(set(self.folder.iterdir()), {self.image, staging})
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux symlink behavior")
+    def test_success_does_not_follow_a_staging_symlink(self):
+        actual = self.folder / "unrelated"
+        actual.mkdir()
+        staging = self.folder / "WondershotBuilder-updates"
+        staging.symlink_to(actual, target_is_directory=True)
+        with patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(DATA)):
+            app.install(self.image, app.latest([release()], OLD))
+        self.assertTrue(staging.is_symlink() and actual.is_dir())
+        self.assertEqual(self.image.read_bytes(), DATA)
+
     def test_replace_and_restart_once(self):
         env = {"APPIMAGE": str(self.image), "APPDIR": "old"}
         with patch.dict(os.environ, env), patch.object(os, "getuid", return_value=self.image.stat().st_uid, create=True), \

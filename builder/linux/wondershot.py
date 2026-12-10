@@ -71,6 +71,11 @@ def install(image, update, progress=lambda percent: None):
             raise ValueError("Another process updated the AppImage")
         os.replace(candidate, image)
 
+    # This updater uses a temporary directory, but users may share a folder
+    # with the Windows Builder. Remove its old staging root only if empty.
+    with contextlib.suppress(OSError):
+        (image.parent / "WondershotBuilder-updates").rmdir()
+
 
 def find_update(have):
     """(this AppImage, the newer release) when the Builder can replace itself with one, else None. Downloads nothing."""
