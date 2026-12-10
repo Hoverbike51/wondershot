@@ -12,7 +12,6 @@
 #include <windows.h>
 #include "../third_party/renhdrum/include/renhdrum.h"
 
-#define RH_ABI 0x000500u            /* include/renhdrum.h's RENHDRUM_VERSION: any 0.5.x keeps its ABI */
 #define RH_STALE_NS 250000000LL     /* a side the game stopped sending to goes silent: the DSPs hold their last value */
 #define RH_TEST_AMP 0.5f
 #define RH_FREQ_LOW 160.0f          /* the game's own when it sends none */
@@ -54,6 +53,10 @@ static struct {
     RH_FUNCS(X)
 #undef X
 } rh;
+/* A dynamic symbol must still have the exact calling signature declared by the vendored header. */
+#define X(ret, name, args) _Static_assert(__builtin_types_compatible_p(ret (*) args, __typeof__(&renhdrum_##name)), #name " ABI mismatch");
+RH_FUNCS(X)
+#undef X
 static int rh_tried, rh_ok;
 static char rh_reason[256];
 
@@ -117,9 +120,9 @@ int rh_load(void) {
     RH_FUNCS(X)
 #undef X
     const uint32_t v = rh.version();
-    if ((v & 0xFFFF00u) != (RH_ABI & 0xFFFF00u)) {
-        why("it is version %u.%u.%u, this build wants %u.%u", (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF,
-            (RH_ABI >> 16) & 0xFF, (RH_ABI >> 8) & 0xFF);
+    if (!RENHDRUM_ABI_COMPATIBLE(v)) {
+        why("it is version %u.%u.%u, this build needs ABI compatible with %u.%u.%u", (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF,
+            (RENHDRUM_VERSION >> 16) & 0xFF, (RENHDRUM_VERSION >> 8) & 0xFF, RENHDRUM_VERSION & 0xFF);
         FreeLibrary(m);
         return 0;
     }

@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.xz binary
+# Preserve the byte-for-byte upstream provenance (some Rust files use CRLF).
+third_party/renhdrum/** -text whitespace=cr-at-eol

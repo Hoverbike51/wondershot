@@ -1144,6 +1144,20 @@ def junction(link, target):
     return r.returncode == 0
 
 
+def copy_renhdrum(out, tools, build_dir):
+    """Bundle the platform's rumble library. If absent, the game keeps its plain rumble fallback."""
+    name = "renhdrum.so" if LINUX else "renhdrum.dll"
+    for folder in dict.fromkeys((os.path.join(tools, "third_party", "renhdrum"),
+                                 os.path.join(ROOT, "third_party", "renhdrum"), build_dir)):
+        source = os.path.join(folder, name)
+        dest = os.path.join(out, name)
+        if os.path.isfile(source):
+            if not os.path.isfile(dest) or not os.path.samefile(source, dest):
+                shutil.copy2(source, dest)
+            return True
+    return False
+
+
 def assemble(out, work, tools, dlc, romfs, exefs, files="link", layered=False, direct=None):
     os.makedirs(out, exist_ok=True)
     build_dir = os.path.join(work, "sa", "build")
@@ -1162,12 +1176,8 @@ def assemble(out, work, tools, dlc, romfs, exefs, files="link", layered=False, d
             p = os.path.join(third, sub, n)
             if os.path.isfile(p):
                 shutil.copy2(p, os.path.join(out, n))
-    for n in ("renhdrum.dll",):   # (optional: RenHDrum's DualSense haptics. Without it every pad keeps its plain motors)
-        for d in (build_dir, os.path.join(ROOT, "third_party", "renhdrum"), os.path.join(tools, "third_party", "renhdrum")):
-            p = os.path.join(d, n)
-            if os.path.isfile(p):
-                shutil.copy2(p, os.path.join(out, n))
-                break
+    # Prefer the Builder's matching library over a stale copy in the compilation workspace.
+    copy_renhdrum(out, tools, build_dir)
     # the game's files: read where they are (a junction), or already copied into the folder (files == "copy")
     stamp = os.path.join(out, "wondershot_version.txt")
     copied_before = layered_before = False

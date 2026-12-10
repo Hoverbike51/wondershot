@@ -36,6 +36,21 @@ def verify(path, digest):
             raise ValueError(f"Checksum mismatch for {path.name}")
 
 
+def pack_renhdrum(put, deps):
+    # The Builder must bring the matching Linux library; its customers do not install Rust.
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        from renhdrum import problems
+    finally:
+        sys.path.pop(0)
+    library = (deps / "renhdrum.so").read_bytes()
+    bad = problems(library, "linux")
+    if bad:
+        raise ValueError("renhdrum.so: " + "; ".join(bad))
+    put(T + "third_party/renhdrum/renhdrum.so", library, 0o755)
+
+
 def pack(tar, deps, version):
     def put(name, data, mode=0o644, link=None):
         item = tarfile.TarInfo(name)
@@ -70,6 +85,7 @@ def pack(tar, deps, version):
     put(".DirIcon", b"", 0o777, "wondershot.png")
     put(T + "VERSION", (version + "\n").encode())
     put(T + "version.txt", (version + "\n").encode())
+    pack_renhdrum(put, deps)
     paths = subprocess.check_output(["git", "ls-files", "-z", "--", "nx2", "gpu", "host", "third_party",
                                      "assets/profiles", "scripts", "tools.lock", "LICENSE", "README.md",
                                      "requirements.txt", "builder/linux/linux_tools.py"], cwd=ROOT).decode().split("\0")

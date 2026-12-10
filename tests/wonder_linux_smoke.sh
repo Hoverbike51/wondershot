@@ -45,6 +45,11 @@ w.assemble(str(out), str(work), str(root), None, str(romfs), str(dump / "exefs")
 assert (out / "romfs").resolve() == romfs
 assert (out / "prompts/wonder_ext.ttf").stat().st_size > 0
 assert (out / "user").is_dir()
+runtime = root / "third_party/renhdrum/renhdrum.so"
+assert runtime.read_bytes() == (out / "renhdrum.so").read_bytes()
+library = ctypes.CDLL(str(out / "renhdrum.so"))
+library.renhdrum_version.restype = ctypes.c_uint32
+assert library.renhdrum_version() == 0x000702
 assert w.junction(str(out / "romfs"), str(romfs))
 assert (heap / w.HEAP_DEFS[0]).is_file()
 PY

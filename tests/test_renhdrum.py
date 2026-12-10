@@ -33,6 +33,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -344,7 +345,7 @@ class Ships(unittest.TestCase):
                   "LICENSE-MIT", "LICENSE-APACHE"):
             self.assertTrue((here / f).is_file(), f)
         note = (here / "PROVENANCE.md").read_text(encoding="utf-8")
-        self.assertIn("upstream: https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.5.0.tar.gz", note)
+        self.assertIn("upstream: https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.7.2.tar.gz", note)
         self.assertRegex(note, r"\nupstream-sha256: [0-9a-f]{64}\n")
         lock = (here / "Cargo.lock").read_text(encoding="utf-8")
         toml = (here / "Cargo.toml").read_text(encoding="utf-8").replace("\r", "")
@@ -356,7 +357,7 @@ class Ships(unittest.TestCase):
         self.assertIn(r'\"1.5.2\"', (here / "build.rs").read_text(encoding="utf-8"))
         self.assertIn("libopus 1.5.2", (ROOT / "third_party" / "opus" / "PROVENANCE.md").read_text(encoding="utf-8"))
         header = (here / "include" / "renhdrum.h").read_text(encoding="utf-8")
-        self.assertIn("#define RENHDRUM_VERSION 0x000500", header)
+        self.assertIn("#define RENHDRUM_VERSION 0x000702", header)
         module = (ROOT / "host" / "rumble_renhdrum.c").read_text(encoding="utf-8")
         self.assertIn('#include "../third_party/renhdrum/include/renhdrum.h"', module)
         # (every function the module binds is one the check wants, and is in the header)
@@ -373,6 +374,41 @@ class Ships(unittest.TestCase):
         self.assertIn('--renhdrum "$RUNNER_TEMP/renhdrum/renhdrum.dll"', package[:package.index("- name: The zip")])
         checker = load("check_windows_files_under_test", ROOT / "scripts" / "check_windows_files.py")
         self.assertIn("tools/third_party/renhdrum/renhdrum.dll", checker.BUILDER)
+
+    def test_wondershot_appimage_bundles_checked_linux_library(self):
+        packer = load("wonder_appimage_under_test", ROOT / "scripts/linux/wonder_appimage.py")
+        with tempfile.TemporaryDirectory() as d:
+            deps = Path(d)
+            put = mock.Mock()
+            library = deps / "renhdrum.so"
+            library.write_bytes(pe())
+            with self.assertRaisesRegex(ValueError, "not a Linux"):
+                packer.pack_renhdrum(put, deps)
+            put.assert_not_called()
+            library.write_bytes(elf())
+            packer.pack_renhdrum(put, deps)
+            put.assert_called_once_with(packer.T + "third_party/renhdrum/renhdrum.so", elf(), 0o755)
+
+    def test_wondershot_assembly_prefers_bundled_library_over_old_work_files(self):
+        sys.path.insert(0, str(ROOT / "nx2"))
+        try:
+            wonder = load("make_wonder_rumble_under_test", ROOT / "nx2/make_wonder.py")
+        finally:
+            sys.path.pop(0)
+        for linux, name in ((True, "renhdrum.so"), (False, "renhdrum.dll")):
+            with self.subTest(linux=linux), tempfile.TemporaryDirectory() as d:
+                stage = Path(d)
+                bundled = stage / "tools/third_party/renhdrum"
+                bundled.mkdir(parents=True)
+                work, out = stage / "work", stage / "out"
+                work.mkdir()
+                out.mkdir()
+                (work / name).write_bytes(b"old workspace library")
+                (out / name).write_bytes(b"old installed library")
+                (bundled / name).write_bytes(b"new packaged library")
+                with mock.patch.object(wonder, "LINUX", linux):
+                    self.assertTrue(wonder.copy_renhdrum(out, stage / "tools", work))
+                self.assertEqual((out / name).read_bytes(), b"new packaged library")
 
     def test_the_package(self):
         bp = load("builder_package_under_test", ROOT / "scripts" / "builder_package.py")
