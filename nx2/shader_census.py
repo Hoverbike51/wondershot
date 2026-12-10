@@ -1,6 +1,6 @@
 """Every shader program in the game's archives, for the precompile before the first start.
 
-    python -I nx2/shader_census.py <romfs> [--out <file>]
+    python -I nx2/shader_census.py (<romfs> | --wonder-game <folder>) [--out <file>]
 
 Walks romfs/Shader/*.bfsha.zs (and the shader packages inside other archives), and each BNSH inside them. A BNSH's variations
 are programs: which stages go together, so what comes out are real pairs, not a heap of stages. --out writes them for the back
@@ -28,6 +28,7 @@ import re
 import struct
 import sys
 import time
+from contextlib import ExitStack
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:   # (python -I leaves the script folder off)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import long_paths  # noqa: E402
@@ -39,9 +40,13 @@ ZSTD = b"\x28\xb5\x2f\xfd"
 SLOTS = (8, 16, 24, 32, 40, 48, 56, 64, 72)
 
 
-def dictionaries(romfs, zs):
+def dictionaries(read, zs):
     """The game's zstd dictionaries: the files of a SARC, Pack/ZsDic.pack.zs"""
-    raw = zs.ZstdDecompressor().decompress(open(os.path.join(romfs, "Pack", "ZsDic.pack.zs"), "rb").read(), max_output_size=1 << 28)
+    try:
+        compressed = read("Pack/ZsDic.pack.zs")
+    except (FileNotFoundError, KeyError):  # Wonder need not ship a dictionary pack.
+        return []
+    raw = zs.ZstdDecompressor().decompress(compressed, max_output_size=1 << 28)
     start = struct.unpack_from("<I", raw, 0x0c)[0]
     out = []
     for k in range(struct.unpack_from("<H", raw, 0x1a)[0]):
@@ -147,7 +152,27 @@ def ndsr_programs(data, base):
     """agl's networks (agl_ndsr*.pck, magic NDSR; also inside NDVE at +0x28): u32 +0x0c the item count, from +0x14 each item
     {u32 offset from the NDSR, u32 bytes << 4 | type}. Types 0 / 3 / 6 are a vertex / fragment / compute control section, the item
     after each (1 / 4 / 7) its code; a vertex and the fragment after it are a program, a compute stage is one alone."""
-    items = [struct.unpack_from("<II", data, base + 0x14 + 8 * i) for i in range(struct.unpack_from("<I", data, base + 0x0c)[0])]
+    count = struct.unpack_from("<I", data, base + 0x0c)[0]
+    available = len(data) - base
+    if count <= (available - 0x14) // 8:
+        items = [struct.unpack_from("<II", data, base + 0x14 + 8 * i) for i in range(count)]
+    elif struct.unpack_from("<I", data, base + 4)[0] == 0x400:
+        # Wonder's v0x400 network puts the first item at +0x10; +0x0c isn't the legacy count.
+        # The table is zero-padded and must end before the earliest payload it points to.
+        items = []
+        end = available
+        at = 0x10
+        while at + 8 <= end:
+            offset, packed_size = struct.unpack_from("<II", data, base + at)
+            if offset == packed_size == 0:
+                break
+            if offset < at + 8 or offset + (packed_size >> 4) > available:
+                raise ValueError("invalid NDSR v0x400 item at %#x" % at)
+            end = min(end, offset)
+            items.append((offset, packed_size))
+            at += 8
+    else:
+        raise ValueError("invalid NDSR item count")
     graphics = []
     for (c, ct), (x, xt) in zip(items, items[1:]):
         if ct & 15 not in (0, 3, 6) or xt & 15 != (ct & 15) + 1:
@@ -211,15 +236,50 @@ def programs_in(data, stats):
     return bnsh_all(data, stats)
 
 
+SHADER_DIRS = ("Shader", "Layout2Shader", "Lib", "Movie", "Effect")
+WONDER_PACKS = ("Pack/Bootup.Nin_Ounce_NVN2.pack.zs", "Pack/PostResident.pack.zs")
+
+
+def archive_name(path, wonder):
+    folder, _, name = path.rpartition("/")
+    if wonder and re.search(r"\.Nin_NX_NVN(?:[./]|$)", path):
+        return False  # The supported dump includes Switch 1 shaders, which Wonder PC never uses.
+    if wonder and path in WONDER_PACKS:
+        return True
+    return (folder.split("/", 1)[0] in SHADER_DIRS and
+            (name.endswith(".zs") or any(x in name for x in (".bfsha", ".sarc", ".pck"))))
+
+
+def directory_source(romfs, wonder):
+    names = []
+    for folder in SHADER_DIRS:
+        for top, dirs, files in os.walk(os.path.join(romfs, folder)):
+            for name in files:
+                path = os.path.relpath(os.path.join(top, name), romfs).replace(os.sep, "/")
+                if archive_name(path, wonder):
+                    names.append(path)
+    if wonder:
+        names.extend(name for name in WONDER_PACKS if os.path.isfile(os.path.join(romfs, name)))
+    def read(name):
+        with open(os.path.join(romfs, name), "rb") as f:
+            return f.read()
+    return read, sorted(names)
+
+
 def archives(romfs):
-    """The files that hold shaders: Shader/* (bfsha programs; ApplicationPackage's agl archives), Layout2Shader/*, Lib/** (agl,
-    gsys and terrain archives, agl's networks), Movie/** (the upscaler's networks), Effect/* (particle sets)"""
-    for folder in ("Shader", "Layout2Shader", "Lib", "Movie", "Effect"):
-        for top, dirs, names in os.walk(os.path.join(romfs, folder)):
-            dirs.sort()
-            for name in sorted(names):
-                if name.endswith(".zs") or ".bfsha" in name or ".sarc" in name or ".pck" in name:
-                    yield os.path.join(top, name)
+    """Paths read by the original extracted-ROMFS census."""
+    return (os.path.join(romfs, name) for name in directory_source(romfs, False)[1])
+
+
+def wonder_sources(folder, stack):
+    from nup import IndexedRomfs
+    for index, name in (("wondershot_romfs.idx", "romfs"), ("wondershot_dlc.idx", "dlc")):
+        archive, directory = (os.path.join(folder, part) for part in (index, name))
+        if os.path.isfile(archive):
+            source = stack.enter_context(IndexedRomfs(archive))
+            yield source.read, sorted(path for path in source.entries if archive_name(path, True))
+        elif os.path.isdir(directory):
+            yield directory_source(directory, True)
 
 
 def sarc_files(data):
@@ -241,19 +301,30 @@ def blobs(data, dicts, zs):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("romfs")
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("romfs", nargs="?")
+    source.add_argument("--wonder-game")
     p.add_argument("--out")
     a = p.parse_args()
     import zstandard as zs
-    dicts = dictionaries(a.romfs, zs)
+    with ExitStack() as stack:
+        sources = (list(wonder_sources(a.wonder_game, stack)) if a.wonder_game else
+                   [directory_source(a.romfs, False)])
+        return census(sources, a.out, zs, progress=bool(a.wonder_game))
+
+
+def census(sources, out, zs, progress=False):
+    archives_to_scan = [(read, dictionaries(read, zs), paths) for read, paths in sources]
+    archive_count = sum(len(paths) for _, _, paths in archives_to_scan)
+    archives_left = ((read, ds, path) for read, ds, paths in archives_to_scan for path in paths)
     stats = collections.Counter()
     stage_index, stage_list, programs, seen = {}, [], [], set()
     started = time.time()
     effect = collections.Counter()
-    for path in archives(a.romfs):
+    for i, (read, dicts, path) in enumerate(archives_left, 1):
         made, found = 0, []
         try:   # (a file or container this doesn't read is told and skipped)
-            for k, data in enumerate(blobs(unpack(open(path, "rb").read(), dicts, zs), dicts, zs)):
+            for k, data in enumerate(blobs(unpack(read(path), dicts, zs), dicts, zs)):
                 try:
                     found += list(programs_in(data, stats))
                 except Exception as e:
@@ -277,7 +348,9 @@ def main():
                 seen.add(ids)
                 programs.append(ids)
                 made += 1
-        if os.path.basename(os.path.dirname(path)) == "Effect":   # (1400 particle sets: one line for them all)
+        if progress and (i % 20 == 0 or i == archive_count):
+            print("@@progress %.4f" % (i / archive_count), flush=True)
+        if path.split("/", 1)[0] == "Effect":   # (1400 particle sets: one line for them all)
             effect["files"] += 1
             effect["programs"] += made
         else:
@@ -288,14 +361,17 @@ def main():
     print("%d programs from %d stages" % (len(programs), len(stage_list)))
     print("by stages:", kinds.most_common(12))
     print("slots:", sorted(stats.items()))
-    if a.out:
-        with open(a.out, "wb") as f:
+    if out and not programs:
+        print("No shader programs found; no seed was written.", flush=True)
+        return 1
+    if out:
+        with open(out, "wb") as f:
             f.write(b"HKSEED01" + struct.pack("<II", len(programs), len(stage_list)))
             for key, stage, control, code in stage_list:
                 f.write(struct.pack("<QIII", key, stage, len(control), len(code)) + control + code)
             for ids in programs:
                 f.write(struct.pack("<I%dI" % len(ids), len(ids), *ids))
-        print("wrote", a.out, os.path.getsize(a.out) >> 20, "MB")
+        print("Wrote local shader seed: %d MiB" % (os.path.getsize(out) >> 20), flush=True)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@
 
 1. **RecompLauncher:** Open Wondershot and choose **Easy Setup**. **Standalone:** Extract the Builder, then run `WondershotBuilder.exe` on Windows or the AppImage on Linux.
 2. Select your dump and install folder, then start the build. The first build can take a while. The standalone Builder includes the tools and can build offline.
-3. **Wondershot briefly opens once on its own at the end of the first build to generate HDR shaders.** This is normal. Once the Builder finishes, click **Play**.
+3. **Wondershot may open briefly to generate HDR shaders.** The Builder then precompiles shader programs from your own dump and prepares a cache for your GPU before you play. This reduces first-time shader stutter; new or missed effects may still compile in play. When the Builder finishes, click **Play**.
 
 If you chose to link your game files instead of copying them, leave them where they are. With a `.nup`, the standalone Builder preselects **Read from the .nup**: nothing is unpacked, so keep the `.nup` (inside the install folder if you want to move both together: the game finds it from its own folder wherever you move it). If the `.nup` moved and the game cannot find it, choose it in the Builder: when it is the one the game was built from, the big button reads **Relink .nup** and nothing is built again. See the [Linux setup guide](builder/linux/Wondershot.md) for AppImage requirements. For bug reports, include your Wondershot version and `logs/wondershot.log`.
 

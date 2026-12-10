@@ -56,7 +56,8 @@ SUPPORTED_BUILD = "ec47e6f8"
 
 # the share of the whole build each step is, for the bar
 SPAN = {"keep": (0.00, 0.03), "update": (0.00, 0.03), "tools": (0.03, 0.07), "dump": (0.07, 0.13), "lift": (0.13, 0.30), "compile": (0.30, 0.90),
-        "files": (0.90, 0.92), "layer": (0.92, 0.94), "assemble": (0.94, 0.955), "hdr": (0.955, 0.995)}
+        "files": (0.90, 0.92), "layer": (0.92, 0.94), "assemble": (0.94, 0.955), "hdr": (0.955, 0.97),
+        "shader-census": (0.97, 0.98), "shaders": (0.98, 0.995)}
 LIFT_STEPS = 7   # (nx2/lift.py's "lift: <step> in <s>" lines)
 prepare_title = None
 
@@ -925,6 +926,7 @@ def build(game, out, work, tools, jobs, update=None, files="link"):
     assemble(out, work, tools, dlc, romfs, exefs, files, layered, direct)
     make_wide_ui(out)
     make_hdr(out, tools)
+    make_shaders(out)
     if prepare_title is None:
         stage("finish", "All set")
         say("@@progress", "1")
@@ -1310,6 +1312,8 @@ def dump_hdr_programs(out, dumps):
     env = dict(os.environ)
     env["RX_VK_DUMP_FRAG"] = ",".join(HDR_PROGRAMS)
     env["HOS_WONDER_HDR_BUILD"] = "1"
+    # This short title capture must not try to prepare the entire shader seed, particularly on a rebuild.
+    env["RX_VK_PRECOMPILE"] = "0"
     if prepare_title is not None:
         env["RECOMPLAUNCHER"] = "1"
         env["HOS_HEADLESS"] = "1"
@@ -1399,6 +1403,64 @@ def make_hdr(out, tools):
             if os.path.exists(p):
                 os.remove(p)
     progress("hdr", 1.0)
+
+
+def make_shaders(out):
+    """Generate a local seed from the installed dump, then prepare it on this PC without opening the game."""
+    from pathlib import Path
+
+    sys.path.insert(0, HERE)  # The packaged builders invoke this script with Python -I.
+    import make_game
+
+    seed = Path(out, "longshot_shaders.bin")
+    exe = Path(out, "wonder" if LINUX else EXE)
+
+    def invoke(cmd, phase, env=None):
+        done = False
+
+        def show(line):
+            nonlocal done
+            done |= line == "@@done shaders"
+            if line.startswith("@@progress "):
+                try:
+                    progress(phase, float(line.split()[1]))
+                except (IndexError, ValueError):
+                    pass
+                return None
+            return line[2:] if line.startswith("@@") else line
+
+        code = make_game.run(cmd, cwd=out, check=False, show=show, base=make_game.game_env(),
+                             env=env, silence=make_game.PREPARE_SILENCE)
+        return code, done
+
+    stage("shader-census", "Reading the game's shader programs")
+    try:
+        # Keep a partial seed away from the renderer; a scan of a new dump must not leave an old seed
+        # active on failure. The file contains shader code from the player's dump, never a release asset.
+        seed.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".shader-census-", dir=out) as work:
+            pending = Path(work, seed.name)
+            code, _ = invoke([*PY, os.path.join(HERE, "shader_census.py"), "--wonder-game", out,
+                           "--out", str(pending)], "shader-census")
+            if code != 0 or not pending.is_file():
+                say("Shader precompile skipped: could not read the game's shader programs.")
+                return False
+            pending.replace(seed)
+        stage("shaders", "Preparing shaders for this GPU")
+        code, done = invoke([str(exe), "--prepare-shaders", "--compile-shaders", "most"],
+                            "shaders", {"LONGSHOT_NO_UPDATE_CHECK": "1"})
+        # The renderer can exit successfully after work that doesn't touch the seed. Its prepared
+        # stamp must belong to this invocation (it is also renewed when this seed was already prepared).
+        stamp = seed.with_name("cache") / "longshot_prepared.bin"
+        if (code != 0 or not done or not stamp.is_file() or
+                stamp.stat().st_mtime_ns < seed.stat().st_mtime_ns):
+            say("Shader precompile did not finish on this GPU; the game can still compile shaders when it runs.")
+            return False
+        progress("shaders", 1.0)
+        return True
+    except OSError as error:
+        say("Shader precompile skipped:", error)
+        return False
 
 
 def default_tools():
@@ -1554,6 +1616,7 @@ def main():
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--prepare", action="store_true", help="Build with RecompLauncher progress")
     mode.add_argument("--play", action="store_true", help="Run the built game in --out")
+    mode.add_argument("--shaders-only", action="store_true", help="Prepare shaders for an already built game in --out")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--relink", action="store_true", help="a direct-read folder whose .nup moved: name it again, build nothing")
     ap.add_argument("--check-relink", action="store_true", help="only say whether --relink would work")
@@ -1570,6 +1633,10 @@ def main():
     prepare_title = "Starting the build" if a.prepare else None
     tools = a.tools or os.environ.get("WONDERSHOT_TOOLS") or default_tools()
     work = a.work or (os.path.join(a.out, "build-workspace") if a.out else None)
+    if a.shaders_only:
+        if not a.out or not playable(a.out):
+            fail("--shaders-only needs --out: a folder Wondershot was built into.")
+        return 0 if make_shaders(os.path.abspath(a.out)) else 1
     if a.play:
         if not a.out:
             fail("--play requires --out.")
