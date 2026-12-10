@@ -1,7 +1,9 @@
 """Build the Windows online runtime from the bundled, pinned open-source sources."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -195,10 +197,112 @@ def prepare_cmake_glob_fix(cmake, archive):
                 os.unlink(temporary)
 
 
+_CMAKE_PATH = re.compile(r'[A-Za-z0-9_ .:/\\~-]+')
+# Ninja may resolve the actual work folder before changing directories. Leave
+# room below its Windows path limit for CMake's generated object/temp names.
+_MAX_DIRECT_WORK = 150
+_ONLINE_ARCHIVES = ('libwonder_online.a', 'datachannel/libdatachannel-static.a',
+                    'datachannel/deps/usrsctp/usrsctplib/libusrsctp.a', 'mbedtls/library/libmbedtls.a',
+                    'mbedtls/library/libmbedx509.a', 'mbedtls/library/libmbedcrypto.a',
+                    'mbedtls/3rdparty/everest/libeverest.a', 'mbedtls/3rdparty/p256-m/libp256m.a',
+                    'datachannel/deps/libjuice/libjuice-static.a')
+
+
+def needs_build_alias(*paths):
+    # Ninja's Windows archive rules run via cmd.exe, and CMake also parses
+    # semicolons and brackets. Keep the entire native build away from both.
+    return any(not _CMAKE_PATH.fullmatch(os.fspath(path)) or len(os.fspath(path)) > _MAX_DIRECT_WORK for path in paths)
+
+
+@contextmanager
+def plain_windows_directory(directory):
+    if not needs_build_alias(directory):
+        yield directory
+        return
+
+    # A user's TEMP path may contain the same characters as the install.
+    # SUBST runs directly (no shell) and is needed only in that case.
+    subst = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/subst.exe'
+    for letter in reversed('DEFGHIJKLMNOPQRSTUVWXYZ'):
+        drive = letter + ':'
+        if os.path.lexists(drive + '\\'):
+            continue
+        try:
+            result = subprocess.run([str(subst), drive, str(directory)], capture_output=True)
+        except OSError as error:
+            raise OnlineBuildError(f'Could not create a plain path for the online build: {error}') from error
+        if result.returncode:
+            continue
+        try:
+            yield Path(drive + '\\')
+        finally:
+            subprocess.run([str(subst), drive, '/D'], capture_output=True)
+        return
+    raise OnlineBuildError('Could not find a free drive letter for the temporary online build path.')
+
+
+@contextmanager
+def online_build_paths(out, source, compiler):
+    if os.name != 'nt' or not needs_build_alias(out, source, compiler):
+        yield out, source, compiler
+        return
+
+    import _winapi
+
+    # Resolve physical paths before entering this function. Do not resolve the
+    # junctions below: the whole point is to keep the native tools on plain paths.
+    with tempfile.TemporaryDirectory(prefix='wondershot-online-') as directory:
+        with plain_windows_directory(Path(directory)) as root:
+            aliases = []
+            work = root / 'work'
+            local_work = len(os.fspath(out)) > _MAX_DIRECT_WORK
+            try:
+                for name, target in (('work', out), ('source', source), ('compiler', compiler.parent.parent)):
+                    link = root / name
+                    if name == 'work' and local_work:
+                        link.mkdir()
+                        continue
+                    try:
+                        _winapi.CreateJunction(str(target), str(link))
+                    except OSError as error:
+                        raise OnlineBuildError(f'Could not prepare the online build {name} path: {error}') from error
+                    aliases.append(link)
+                yield work, root / 'source', root / 'compiler' / compiler.relative_to(compiler.parent.parent)
+            finally:
+                # Only remove junctions created by this call, never their targets.
+                for link in reversed(aliases):
+                    os.rmdir(link)
+
+
 def libraries(out, compiler, jobs):
     """Called by the ordinary Builder. No game data, Git, Perl or pip is required."""
     out = Path(out).resolve()
     source = ROOT / 'host' / 'wonder_online'
+    compiler = Path(compiler).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with online_build_paths(out, source, compiler) as (work, build_source, build_compiler):
+        if not work.samefile(out):
+            # A junction cannot help a tool that resolves it before chdir.
+            # Compile physically in the short temporary folder in this case.
+            for name, sha, *_ in TOOLS:
+                cached = out / 'online-tools' / (name + '-' + sha[:12] + '.zip')
+                if cached.is_file():
+                    staged = work / 'online-tools' / cached.name
+                    staged.parent.mkdir(exist_ok=True)
+                    shutil.copyfile(cached, staged)
+        _compile_libraries(work, build_source, build_compiler, jobs)
+        compiled = [work / 'online' / name for name in _ONLINE_ARCHIVES]
+        if not all(path.is_file() for path in compiled):
+            raise OnlineBuildError('The online runtime build did not produce all libraries')
+        paths = [str(out / 'online' / name) for name in _ONLINE_ARCHIVES]
+        if not work.samefile(out):
+            for library, destination in zip(compiled, map(Path, paths)):
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(library, destination)
+    return paths + ['-lws2_32', '-lwinhttp', '-lbcrypt', '-liphlpapi', '-lpthread']
+
+
+def _compile_libraries(out, source, compiler, jobs):
     vendor = ROOT / 'third_party' / 'wonder-online'
     manifest = json.loads((vendor / 'sources.json').read_text(encoding='utf-8'))
     archive = vendor / 'sources.zip'
@@ -211,7 +315,6 @@ def libraries(out, compiler, jobs):
     cmake, ninja = [tool(out / 'online-tools', spec) for spec in TOOLS]
     cmake_archive = out / 'online-tools' / ('cmake-' + TOOLS[0][1][:12] + '.zip')
     prepare_cmake_glob_fix(cmake, cmake_archive)
-    compiler = Path(compiler).resolve()
     build = out / 'online'
     build.mkdir(parents=True, exist_ok=True)
     toolchain = build / 'toolchain.cmake'
@@ -230,15 +333,6 @@ def libraries(out, compiler, jobs):
                  '-DCMAKE_BUILD_TYPE=Release', '-DWONDER_DEPS=' + dependencies.as_posix()]
     compile_runtime = [str(cmake), '--build', str(build), '--target', 'wonder_online', '-j', str(max(1, min(jobs, 4)))]
     _build_runtime(configure, compile_runtime, cmake_source_args(build, source, check_compiler=True), environment, build)
-    names = ('libwonder_online.a', 'datachannel/libdatachannel-static.a',
-             'datachannel/deps/usrsctp/usrsctplib/libusrsctp.a', 'mbedtls/library/libmbedtls.a',
-             'mbedtls/library/libmbedx509.a', 'mbedtls/library/libmbedcrypto.a',
-             'mbedtls/3rdparty/everest/libeverest.a', 'mbedtls/3rdparty/p256-m/libp256m.a',
-             'datachannel/deps/libjuice/libjuice-static.a')
-    paths = [str(build / name) for name in names]
-    if not all(Path(path).is_file() for path in paths):
-        raise ValueError('The online runtime build did not produce all libraries')
-    return paths + ['-lws2_32', '-lwinhttp', '-lbcrypt', '-liphlpapi', '-lpthread']
 
 
 def redirect_socket(objects, compiler, out):

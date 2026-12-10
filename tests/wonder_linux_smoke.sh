@@ -2,8 +2,11 @@
 # Exercise the extracted AppImage without game files, a display, or networking.
 set -eu
 root=$(readlink -f "$1")
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+tmp="$scratch/Wonder (試験) [test] & 100%!"
+export TMPDIR="$tmp/temp"
+mkdir -p "$TMPDIR"
 export HOME="$tmp" OOT_WORK="$tmp/work"
 export LONGSHOT_TOOLS="$root/usr/share/longshot"
 py="$root/usr/python/bin/python3.12"
@@ -14,7 +17,6 @@ app="$root/AppRun"
 "$py" -I -B "$LONGSHOT_TOOLS/nx2/build.py" --standalone --jobs 1 --dry-run
 mkdir -p "$OOT_WORK/sa/build" "$OOT_WORK/sa/image"
 echo 'int main(void) { return 0; }' > "$tmp/test.c"
-"$EMSDK/upstream/bin/clang" --sysroot="$LONGSHOT_SYSROOT" -fuse-ld=lld "$tmp/test.c" -o "$OOT_WORK/sa/build/longshot"
 "$py" -I -B - "$tmp" <<'PY'
 import ctypes, os, shutil, sys
 from pathlib import Path
@@ -22,6 +24,7 @@ from pathlib import Path
 root = Path(os.environ["LONGSHOT_TOOLS"])
 sys.path.insert(0, str(root / "nx2"))
 import make_wonder as w
+import build as native_build
 import zbic
 import lz4.block, capstone, unicorn, zstandard, numpy
 zbic.lib()
@@ -29,6 +32,16 @@ ctypes.CDLL(str(root / "third_party/a64-kit/lift/liba64emit.so"))
 tmp = Path(sys.argv[1])
 work = tmp / "work"
 build = work / "sa/build"
+archive = root / "host/wonder_online/libwonder_online.a"
+assert archive.is_file()
+exe = build / "longshot"
+link_map = build / "longshot.map"
+clang = Path(os.environ["EMSDK"], "upstream/bin/clang")
+cmd = [str(clang), "--sysroot=" + os.environ["LONGSHOT_SYSROOT"], "-fuse-ld=lld",
+       str(tmp / "test.c"), str(archive), "-Xlinker", "-Map=" + str(link_map), "-o", str(exe)]
+linked = native_build.run_link_command(cmd, str(exe))
+assert linked.returncode == 0, linked.stderr
+assert exe.is_file() and link_map.stat().st_size > 0
 shutil.copy2(os.environ["LONGSHOT_SDL2"], build)
 (build / "longshot_vk.so").touch()
 (work / "sa/image/image.bin").touch()

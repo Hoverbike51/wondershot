@@ -1147,10 +1147,13 @@ def junction(link, target):
             os.rmdir(link)   # (a junction of an earlier build: only the link goes, never what it points at)
         else:
             return False
-    r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, text=True,
-                       encoding="oem", errors="replace",   # (mklink speaks the console's OEM code page, not UTF-8)
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return r.returncode == 0
+    import _winapi
+
+    try:
+        _winapi.CreateJunction(os.path.abspath(target), os.path.abspath(link))
+    except OSError:
+        return False
+    return True
 
 
 def copy_renhdrum(out, tools, build_dir):

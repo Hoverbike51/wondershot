@@ -1,12 +1,11 @@
 """CMake in a bracketed folder must identify Clang and emit MinGW archives.
 
-Set WONDER_TEST_CMAKE, WONDER_TEST_CMAKE_ZIP, WONDER_TEST_NINJA and WONDER_TEST_CLANG
+Set WONDER_TEST_CMAKE_ZIP, WONDER_TEST_NINJA and WONDER_TEST_CLANG
 for the real Windows integration test.
 """
 import importlib.util
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -15,7 +14,7 @@ spec = importlib.util.spec_from_file_location('wonder_online', Path(__file__).re
 online = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(online)
 
-@unittest.skipUnless(all(os.environ.get(k) for k in ('WONDER_TEST_CMAKE', 'WONDER_TEST_CMAKE_ZIP', 'WONDER_TEST_NINJA', 'WONDER_TEST_CLANG')), 'real tool paths not supplied')
+@unittest.skipUnless(all(os.environ.get(k) for k in ('WONDER_TEST_CMAKE_ZIP', 'WONDER_TEST_NINJA', 'WONDER_TEST_CLANG')), 'real tool paths not supplied')
 class BracketTests(unittest.TestCase):
     def test_cmake_recovers_unknown_compilers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -25,10 +24,9 @@ class BracketTests(unittest.TestCase):
             source.mkdir()
             (source / 'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(probe C CXX)\nadd_library(probe STATIC probe.c)\n')
             (source / 'probe.c').write_text('int probe(void) { return 1; }\n')
-            original = Path(os.environ['WONDER_TEST_CMAKE'])
-            cmake_root = root / 'cmake'
-            shutil.copytree(original.parent.parent, cmake_root)
-            cmake = cmake_root / 'bin/cmake.exe'
+            # An installed Builder's CMake may already contain the workaround.
+            online.unpack(os.environ['WONDER_TEST_CMAKE_ZIP'], root)
+            cmake = root / online.TOOLS[0][4]
             compiler = Path(os.environ['WONDER_TEST_CLANG'])
             toolchain = root / 'toolchain.cmake'
             toolchain.write_text('set(CMAKE_SYSTEM_NAME Windows)\n' +

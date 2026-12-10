@@ -37,6 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -177,12 +178,15 @@ def link_inputs(cmd, output):
     return objs, others
 
 
+_LINK_MAP_ARGUMENT = re.compile(r"(?:^|[,=])(?:--?Map=|/map:)(.+)$", re.I)
+
+
 def link_maps(cmd):
     """The maps the command asks the linker to write: -Map=<file> (lld, GNU ld), /map:<file> (lld-link, and lld's MinGW driver
     through -Xlink=)"""
     maps = []
     for arg in cmd:
-        m = re.search(r"(?:^|[,=])(?:--?Map=|/map:)(.+)$", arg, re.I)
+        m = _LINK_MAP_ARGUMENT.search(arg)
         if m:
             maps.append(m.group(1))
     return maps
@@ -286,6 +290,53 @@ def file_stats(paths, ident=False):
     return out
 
 
+def run_link_command(cmd, output):
+    """Run Clang/lld without giving their temporary filenames a literal percent."""
+    # LLVM treats '%' as a placeholder in temporary filenames, even in the
+    # directory part. Object compilation takes its output literally; lld does
+    # not. Alias only the link destination, not the workspace/object-cache keys.
+    bad_temp = any("%" in os.environ.get(key, "") for key in ("TMPDIR", "TMP", "TEMP"))
+    def needs_alias(path):
+        return "%" in os.path.dirname(os.path.abspath(path))
+
+    maps = [(index, match) for index, arg in enumerate(cmd)
+            if (match := _LINK_MAP_ARGUMENT.search(arg)) and needs_alias(match.group(1))]
+    bad_output = needs_alias(output)
+    if not bad_temp and not bad_output and not maps:
+        return subprocess.run(cmd, capture_output=True, text=True)
+    with contextlib.ExitStack() as stack:
+        scratch = stack.enter_context(tempfile.TemporaryDirectory(prefix="wondershot-link-", dir="/tmp" if LINUX else None))
+        if not LINUX:
+            from pathlib import Path
+
+            import wonder_online
+
+            scratch = str(stack.enter_context(wonder_online.plain_windows_directory(Path(scratch))))
+        env = dict(os.environ, TMPDIR=scratch, TMP=scratch, TEMP=scratch) if bad_temp else None
+        aliases = {}
+
+        def plain_path(path):
+            directory = os.path.dirname(os.path.abspath(path))
+            if directory not in aliases:
+                alias = os.path.join(scratch, "output" + str(len(aliases)))
+                if LINUX:
+                    os.symlink(directory, alias, target_is_directory=True)
+                else:
+                    import _winapi
+
+                    _winapi.CreateJunction(directory, alias)
+                    stack.callback(os.rmdir, alias)  # remove the junction, never the target
+                aliases[directory] = alias
+            return os.path.join(aliases[directory], os.path.basename(path))
+
+        cmd = list(cmd)
+        if bad_output:
+            cmd[cmd.index("-o") + 1] = plain_path(output)
+        for index, match in maps:
+            cmd[index] = cmd[index][:match.start(1)] + plain_path(match.group(1))
+        return subprocess.run(cmd, env=env, capture_output=True, text=True)
+
+
 def run_link(cmd, output):
     """subprocess.run(cmd) for a link, or nothing when everything it read and wrote is as the last successful one left it"""
     keyfile = output + ".linkkey"
@@ -308,7 +359,7 @@ def run_link(cmd, output):
     with contextlib.suppress(OSError):
         os.remove(keyfile)
     trace = link_trace(cmd)
-    r = subprocess.run(cmd + (trace or []), capture_output=True, text=True)
+    r = run_link_command(cmd + (trace or []), output)
     if trace is not None:
         out_files, r.stdout = traced_files(r.stdout or "")
         err_files, r.stderr = traced_files(r.stderr or "")

@@ -3,6 +3,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,109 @@ spec.loader.exec_module(online)
 
 
 class CacheTests(unittest.TestCase):
+    def test_paths_with_shell_and_cmake_syntax_get_aliased(self):
+        for name in ('(Recomps)', '[Recomps]', 'Wonder & Mario', '100%!', 'a;b', 'a^b', '$data', '遊戲', 'a' * 160):
+            with self.subTest(name=name):
+                self.assertTrue(online.needs_build_alias('C:/Games/' + name))
+        self.assertFalse(online.needs_build_alias(r'C:\Games\Super Mario Wonder'))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows junctions required')
+    def test_builder_game_file_link_uses_literal_paths(self):
+        spec = importlib.util.spec_from_file_location('make_wonder', Path(__file__).resolve().parents[1] / 'nx2/make_wonder.py')
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            dump, install = base / 'Dump & 100% (日本語)', base / "Wonder ; [trial] '!"
+            dump.mkdir()
+            install.mkdir()
+            (dump / 'test.txt').write_text('example')
+            link = install / 'romfs'
+            self.assertTrue(builder.junction(link, dump))
+            self.assertEqual((link / 'test.txt').read_text(), 'example')
+            self.assertTrue(builder.junction(link, dump))
+            os.rmdir(link)
+            self.assertEqual((dump / 'test.txt').read_text(), 'example')
+            link.mkdir()
+            self.assertFalse(builder.junction(link, dump))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows junctions required')
+    def test_aliases_preserve_targets_and_go_away_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve() / '(work) [test] ; &'
+            work, source, compiler = base / 'work', base / 'source', base / 'llvm/bin/clang.exe'
+            for path in (work, source, compiler.parent):
+                path.mkdir(parents=True)
+            (source / 'source.txt').write_text('source')
+            compiler.write_text('compiler')
+            with self.assertRaisesRegex(RuntimeError, 'build failed'):
+                with online.online_build_paths(work, source, compiler) as aliases:
+                    self.assertFalse(online.needs_build_alias(*aliases))
+                    self.assertEqual((aliases[1] / 'source.txt').read_text(), 'source')
+                    self.assertEqual(aliases[2].read_text(), 'compiler')
+                    (aliases[0] / 'build.txt').write_text('build')
+                    raise RuntimeError('build failed')
+            self.assertTrue(all(not path.exists() for path in aliases))
+            self.assertEqual((work / 'build.txt').read_text(), 'build')
+            self.assertEqual((source / 'source.txt').read_text(), 'source')
+            self.assertEqual(compiler.read_text(), 'compiler')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows drive mapping required')
+    def test_special_character_temp_gets_a_plain_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            unusual = Path(directory).resolve() / 'Temp (試験) & 100%!;'
+            unusual.mkdir()
+            with online.plain_windows_directory(unusual) as alias:
+                self.assertFalse(online.needs_build_alias(alias))
+                (alias / 'check.txt').write_text('temporary')
+            self.assertFalse(alias.exists())
+            self.assertEqual((unusual / 'check.txt').read_text(), 'temporary')
+
+    @unittest.skipUnless(os.name == 'nt' and os.environ.get('WONDER_TEST_CLANG'), 'pinned Windows compiler required')
+    def test_windows_final_link_in_percent_paths(self):
+        root = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(root / 'nx2'))
+        try:
+            import build
+        finally:
+            sys.path.remove(str(root / 'nx2'))
+        with tempfile.TemporaryDirectory() as directory:
+            unusual = Path(directory) / 'Wonder (試験) & 100% [test]'
+            unusual.mkdir()
+            source, output, link_map = (unusual / name for name in ('probe.c', 'probe.exe', 'probe.map'))
+            source.write_text('int main(void) { return 0; }\n')
+            command = [os.environ['WONDER_TEST_CLANG'], '-fuse-ld=lld', str(source),
+                       '-Xlinker', '-Xlink=/map:' + str(link_map), '-o', str(output)]
+            with patch.dict(os.environ, TMP=str(unusual), TEMP=str(unusual), TMPDIR=str(unusual)):
+                result = build.run_link_command(command, str(output))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(output.is_file())
+            self.assertGreater(link_map.stat().st_size, 0)
+
+    @unittest.skipUnless(os.name == 'nt' and all(os.environ.get(k) for k in (
+        'WONDER_TEST_CMAKE_ZIP', 'WONDER_TEST_NINJA_ZIP', 'WONDER_TEST_CLANG')), 'pinned Windows tools required')
+    def test_online_runtime_builds_in_windows_paths_with_punctuation(self):
+        import shutil
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            for name in ('(Recomps)', "Wonder (試験) [test] & 100%! ; $ ^ # @ + = , ' \x60", 'a' * 151):
+                with self.subTest(name=name):
+                    out = base / name / 'work'
+                    tools_dir = out / 'online-tools'
+                    tools_dir.mkdir(parents=True)
+                    for spec, env in zip(online.TOOLS, ('WONDER_TEST_CMAKE_ZIP', 'WONDER_TEST_NINJA_ZIP')):
+                        shutil.copyfile(os.environ[env], tools_dir / (spec[0] + '-' + spec[1][:12] + '.zip'))
+                    libs = online.libraries(out, os.environ['WONDER_TEST_CLANG'], 4)
+                    self.assertEqual(len([path for path in libs if path.endswith('.a')]), 9)
+                    self.assertEqual(Path(libs[0]).parent, out / 'online')
+                    self.assertTrue(all(Path(path).is_file() for path in libs if path.endswith('.a')))
+                    # The next Builder step gets the real paths, not dangling aliases.
+                    ar = Path(os.environ['WONDER_TEST_CLANG']).with_name('llvm-ar.exe')
+                    result = subprocess.run([str(ar), 't', libs[0]], capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+                    self.assertIn(b'transport.cpp.obj', result.stdout)
+
     def test_dirty_manifest_retries_only_once(self):
         dirty = (1, online._DIRTY_MANIFEST + '100 tries, perhaps system time is not set')
         with patch.object(online, '_cmake_run', side_effect=[(0, ''), dirty, (0, ''), dirty]) as run:
