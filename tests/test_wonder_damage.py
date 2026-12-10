@@ -201,6 +201,69 @@ static void pick(int n, int state, const char *item) {
 static void hurt(int n) { wd_players[n].hurt = 1; }
 static int is_hurt(int n) { return wd_players[n].hurt; }
 
+/* Exercise the installed callbacks rather than setting the host hurt flag directly. */
+enum { MANAGER_GLOBAL = 0x15000, MANAGER_HOLDER = 0x15100, MANAGER = 0x16000 };
+static uint64_t damage_component(int generation) {
+    const uint64_t actor = actor_of(0), damage = actor + 0x800 + 0x100 * (uint64_t)generation;
+    put64(actor + 0x400 + 0x2b * 8, damage);
+    put64(damage + 0x10, actor);
+    recomp_store16(&ctx, damage + 0x38, 1);
+    return damage;
+}
+static void qualifying_hit(uint64_t damage, uint32_t type) {
+    recomp_store16(&ctx, damage + 0x90, 0);
+    put32(damage + 0x9c, type == 7 ? WD_ONLY_EFFECT : WD_KNOCKBACK_SMALL);
+    put32(damage + 0xa0, (uint32_t)-1);
+    put32(damage + 0xa8, type == 7 ? (uint32_t)-1 : 1);
+    hos_wonder_damage_hit(&ctx, damage);
+}
+static void respawn_pickups(void) {
+    put64(MANAGER_GLOBAL, MANAGER_HOLDER);
+    put64(MANAGER_HOLDER + 0x50, MANAGER);
+    for (uint32_t type = 7; type <= 8; type++)
+        for (int replaced = 0; replaced <= 1; replaced++)
+            for (int late_flag = 0; late_flag <= 1; late_flag++) {
+                memset(wd_players, 0, sizeof wd_players);
+                player(0, type);
+                uint64_t damage = damage_component(0);
+                mem[MANAGER + 0xf68] = 0;
+                hos_wonder_damage_tick(&ctx, damage, MANAGER_GLOBAL);
+                qualifying_hit(damage, type);
+                reserve = NULL;
+                pick(0, 0, "ItemKinoko");       /* control: before the first death */
+                assert(!is_hurt(0) && !reserve);
+                for (int i = 0; i < 3; i++) {
+                    /* Pit death. The manager's per-player flag can outlive the old component. */
+                    mem[MANAGER + 0xf68] = 1;
+                    recomp_store16(&ctx, damage + 0x38, 0);
+                    hos_wonder_damage_tick(&ctx, damage, MANAGER_GLOBAL);
+                    hos_wonder_damage_reset(&ctx, damage);
+                    damage = damage_component(replaced && ((i + 1) & 1));
+                    hos_wonder_damage_reset(&ctx, damage);
+                    if (!late_flag) mem[MANAGER + 0xf68] = 0;
+                    qualifying_hit(damage, type); /* immediate-hit path before the first live tick */
+                    assert(is_hurt(0));
+                    hos_wonder_damage_tick(&ctx, damage, MANAGER_GLOBAL);
+                    reserve = "ItemDrillSuit";
+                    put32(MESSAGE + 0x20, 1);
+                    pick(0, i & 1, "ItemBalloon");
+                    assert(!is_hurt(0) && !strcmp(reserve, "ItemDrillSuit"));
+                    mem[MANAGER + 0xf68] = 0;
+                    hos_wonder_damage_tick(&ctx, damage, MANAGER_GLOBAL);
+                    reserve = NULL;
+                    pick(0, i & 1, "ItemKinoko");
+                    assert(reserve && !strcmp(reserve, "ItemKinoko")); /* full: normal reserve */
+                }
+                /* A later death is still recognized once the manager flag has dropped. */
+                for (int i = 0; i < 120; i++) hos_wonder_damage_tick(&ctx, damage, MANAGER_GLOBAL);
+                qualifying_hit(damage, type);
+                assert(is_hurt(0));
+                mem[MANAGER + 0xf68] = 1;
+                hos_wonder_damage_tick(&ctx, damage, MANAGER_GLOBAL);
+                assert(!is_hurt(0));
+            }
+}
+
 int main(void) {
     static const uint32_t types[] = {7, 8, 9, 10, 11};   /* Nabbit and the four Yoshis */
     static const char *const heals[] = {"ItemKinoko", "ItemKinokoKoopaJr", "ItemFireFlower", "ItemElephantSuit",
@@ -289,6 +352,7 @@ int main(void) {
     mem[MESSAGE + 0x59] = 1;
     receive(0, 0, id, "ItemKinoko");
     assert(!is_hurt(0) && !reserve);
+    respawn_pickups();
     puts("ok");
     return 0;
 }

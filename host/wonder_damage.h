@@ -12,7 +12,7 @@ enum { WD_IGNORE = 1, WD_ONLY_EFFECT = 3, WD_KNOCKBACK_SMALL = 16, WD_SHRINK = 2
 enum { WD_PLAYERS = 12 };   /* (the game's PlayerNo) */
 #define WD_RECOVERY 120.0f  /* the invulnerability after the first of two hits, in 60 Hz frames of game time */
 
-typedef struct { uint64_t component; float recovery; int hurt; } WdPlayer;
+typedef struct { uint64_t component; float recovery; int hurt, was_dead; } WdPlayer;
 typedef struct { int damage, reaction, death, transition; } WdHit;
 typedef enum { WD_UNTOUCHED, WD_SWALLOWED, WD_HURT, WD_KILL } WdResult;
 
@@ -43,11 +43,22 @@ static inline int wd_pickup(WdPlayer *p, int mode, int who, int power_up, uint8_
     return 1;
 }
 
-/* Once per update of a player's damage component. dead: the game's death flag for this player. step: 60 Hz frames. */
-static inline void wd_tick(WdPlayer *p, int mode, uint64_t component, int dead, int health, float step) {
-    if (p->component != component || dead || health <= 0 || mode != WD_TWO_HITS) wd_clear(p);
+/* A new component starts fresh. The manager's death flag belongs to the slot, not the component. */
+static inline void wd_bind(WdPlayer *p, uint64_t component) {
+    if (p->component == component) return;
+    wd_clear(p);
     p->component = component;
+}
+
+/* Once per update of a player's damage component. dead: the game's death flag for this player. step: 60 Hz frames.
+   A still-set flag from a death we already handled must not clear a fresh hit after a same-level respawn. */
+static inline int wd_tick(WdPlayer *p, int mode, uint64_t component, int dead, int health, float step) {
+    wd_bind(p, component);
+    const int died = health <= 0 || (dead && !p->was_dead);
+    p->was_dead = dead;
+    if (died || mode != WD_TWO_HITS) wd_clear(p);
     if (p->recovery > 0 && step > 0) p->recovery = p->recovery > step ? p->recovery - step : 0;
+    return died;
 }
 
 /* Before the game applies a hit; may rewrite it */

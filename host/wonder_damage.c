@@ -68,8 +68,9 @@ void hos_wonder_damage_tick(Ctx *c, uint64_t component, uint64_t manager_global)
     const int dead = manager ? (int)recomp_load8(c, manager + 0xf68 + 2 * (uint64_t)n) & 1 : 0;
     const int health = (int16_t)recomp_load16(c, component + 0x38);
     AcquireSRWLockExclusive(&wd_lock);
-    if (wd_players[n].hurt && (dead || health <= 0)) hos_log("damage: player %d died: full again", n + 1);
-    wd_tick(&wd_players[n], mode, component, dead, health, wd_step(c));
+    const int was_hurt = wd_players[n].hurt;
+    if (wd_tick(&wd_players[n], mode, component, dead, health, wd_step(c)) && was_hurt)
+        hos_log("damage: player %d died: full again", n + 1);
     wd_dirty = 1;
     ReleaseSRWLockExclusive(&wd_lock);
 }
@@ -83,6 +84,8 @@ void hos_wonder_damage_hit(Ctx *c, uint64_t component) {
     const WdHit was = hit;
     const int health = (int16_t)recomp_load16(c, component + 0x38);
     AcquireSRWLockExclusive(&wd_lock);
+    /* The immediate hit path can be the first callback on a replacement component. */
+    wd_bind(&wd_players[n], component);
     const WdResult result = wd_hit(&wd_players[n], mode, who, health, &hit);
     wd_dirty = 1;
     ReleaseSRWLockExclusive(&wd_lock);
