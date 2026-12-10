@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   menu-i18n:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       MENU_FONTS_REQUIRED: "1"
     steps:
