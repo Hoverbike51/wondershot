@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MKWVK_API_VERSION 47
+#define MKWVK_API_VERSION 48
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };
@@ -63,7 +63,7 @@ enum { HOS_OPT_WONDER_HDR_WINDOW = 900 };
    select) is loaded. Its menus stay SDR: the final copy clamps at SDR white and the grading is off. The game's menu art has values
    past 1.0 (its own HDR mode) that the 8-bit window clipped */
 enum { HOS_OPT_WONDER_MENU = 901 };
-/* (Wonder build) the Cheats tab's Yoshi & Nabbit damage (host/wonder_damage.c): 0 off, 1 one hit, 2 two hits. And
+/* (Wonder build) the Cheats tab's Yoshi & Nabbit damage (host/wonder_damage.c): 0 off, 1 one hit, 2 two hits, 3 three hits. And
    HOS_OPT_WONDER_ONLINE, set by the host (nn_vi.c): 1 while online play is active, which locks the cheats */
 enum { HOS_OPT_WONDER_PLAYER_DAMAGE = 902, HOS_OPT_WONDER_ONLINE };
 /* Gameplay's vertical field of view, percent of the game's current angle; 100 is unchanged. */
@@ -407,6 +407,8 @@ typedef struct MkwVkHost {
     int (*console_state)(void);
     int (*console_set)(int on);
     size_t (*log_read)(uint64_t *pos, char *out, size_t cap);
+    /* Version 48: offline injured gameplay models, bits 0..4 for character types 7..11. */
+    uint32_t (*wonder_bandages)(void);
 } MkwVkHost;
 /* (version 35) a cheat's kind: a heading (no opcodes), a data cheat (switched), a master cheat (always on), not supported (note) */
 enum { MKWVK_CHEAT_HEADING, MKWVK_CHEAT_DATA, MKWVK_CHEAT_MASTER, MKWVK_CHEAT_UNSUPPORTED };

@@ -7,7 +7,8 @@ namespace mkwvk {
 namespace {
 const char* const kOnlineLock = "Not available while playing online.";
 MODULE_HINTS(hn_damage, 0, "The game as it is: Yoshi and Nabbit take no damage.", "The first hit is lethal.",
-             "The first hit knocks back, the next one is lethal. A power-up heals.")
+             "The first hit knocks back, the next one is lethal. A power-up heals.",
+             "Two hits knock back; the third is lethal. A mushroom or checkpoint restores one hit only from critical health. Other power-ups heal fully.")
 } // namespace
 
 MENU_MODULE(cheats) {
@@ -16,8 +17,8 @@ MENU_MODULE(cheats) {
               .label = "Yoshi & Nabbit damage",
               .help = "Lets the four Yoshis and Nabbit be hurt. Hazards that already defeat them stay as they are. Offline only.",
               .value = &opts.player_damage,
-              .lo = 0, .hi = 2,
-              .choices = {"Off", "1 hit", "2 hits"},
+              .lo = 0, .hi = 3,
+              .choices = {"Off", "1 hit", "2 hits", "3 hits"},
               .preset_exempt = true,
               .locked = []() -> const char* { return menu_wonder_online() ? kOnlineLock : nullptr; },
               .hint = hn_damage});

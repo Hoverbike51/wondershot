@@ -16,7 +16,7 @@ MAIN = r'''
 #include <assert.h>
 #include <stdio.h>
 
-/* the hits the game's tables give: a Yoshi's, a Nabbit's, a harmless bump, an instant death, an empty request */
+/* the hits the game's tables give: a Yoshi's, a Nabbit's, a knockback without a table change, an instant death, an empty request */
 static const WdHit yoshi = {0, WD_KNOCKBACK_SMALL, -1, 1}, nabbit = {0, WD_ONLY_EFFECT, -1, -1},
                    bump = {0, WD_KNOCKBACK_SMALL, -1, -1}, lava = {1, WD_IGNORE, 5, -1}, none = {0, WD_IGNORE, -1, -1};
 
@@ -46,9 +46,8 @@ int main(void) {
     {   /* what does not count stays the game's in both modes */
         WdPlayer p = {0};
         for (int mode = WD_ONE_HIT; mode <= WD_TWO_HITS; mode++) {
-            assert(hit(&p, mode, WD_YOSHI, bump, &h) == WD_UNTOUCHED && same(h, bump));
             assert(hit(&p, mode, WD_YOSHI, none, &h) == WD_UNTOUCHED && same(h, none));
-            assert(hit(&p, mode, WD_NABBIT, bump, &h) == WD_UNTOUCHED && same(h, bump));
+            assert(hit(&p, mode, WD_NABBIT, none, &h) == WD_UNTOUCHED && same(h, none));
             assert(hit(&p, mode, WD_NABBIT, lava, &h) == WD_UNTOUCHED && same(h, lava));
         }
     }
@@ -67,6 +66,38 @@ int main(void) {
         assert(hit(&p, WD_TWO_HITS, WD_YOSHI, yoshi, &h) == WD_SWALLOWED && same(h, none));
         play(&p, 4, fps);
         assert(hit(&p, WD_TWO_HITS, WD_YOSHI, yoshi, &h) == WD_KILL && h.damage == 1);
+    }
+    /* Captured in gameplay: the first and occasional later Yoshi hits omit the table change.
+       All three settings must count them once, without counting repeated contacts during recovery. */
+    for (int mode = WD_ONE_HIT; mode <= WD_THREE_HITS; ++mode) {
+        WdPlayer p = {0};
+        for (int n = 1; n <= mode; ++n) {
+            wd_tick(&p, mode, 100, 0, 1, WD_RECOVERY);
+            assert(hit(&p, mode, WD_YOSHI, n == 2 ? yoshi : bump, &h) ==
+                   (n == mode ? WD_KILL : WD_HURT));
+            if (n < mode) {
+                assert(p.hurt == n);
+                assert(hit(&p, mode, WD_YOSHI, bump, &h) == WD_SWALLOWED && same(h, none));
+                assert(p.hurt == n);
+            }
+        }
+        assert(h.damage == 1);
+    }
+    {   /* Gameplay trace: Nabbit receives both effect-only and table-less small knockback hits. */
+        for (int mode = WD_ONE_HIT; mode <= WD_THREE_HITS; ++mode) {
+            for (int first = 0; first < 2; ++first) {
+                WdPlayer p = {0};
+                for (int n = 0; n < mode; ++n) {
+                    const WdHit in = ((n+first)&1) ? nabbit : bump;
+                    assert(hit(&p, mode, WD_NABBIT, in, &h) ==
+                           (n+1 == mode ? WD_KILL : WD_HURT));
+                    if (n+1 < mode) {
+                        assert(hit(&p, mode, WD_NABBIT, bump, &h) == WD_SWALLOWED);
+                        wd_tick(&p, mode, p.component, 0, 1, WD_RECOVERY);
+                    }
+                }
+            }
+        }
     }
     {   /* Nabbit's first of two knocks back, without Yoshi's table switch */
         WdPlayer p = {0};
@@ -107,6 +138,25 @@ int main(void) {
         assert(hit(&p, WD_TWO_HITS, WD_YOSHI, yoshi, &h) == WD_HURT);
         assert(hit(&p, WD_TWO_HITS, WD_YOSHI, lava, &h) == WD_UNTOUCHED && same(h, lava) && !p.hurt);
     }
+    for (int who = WD_YOSHI; who <= WD_NABBIT; ++who) {
+        const WdHit sample = who == WD_YOSHI ? yoshi : nabbit;
+        WdPlayer p = {0};
+        uint8_t stock = 1;
+        assert(hit(&p, WD_THREE_HITS, who, sample, &h) == WD_HURT && p.hurt == 1);
+        assert(!wd_pickup(&p, WD_THREE_HITS, who, WD_MUSHROOM, &stock) && stock == 1);
+        assert(hit(&p, WD_THREE_HITS, who, sample, &h) == WD_SWALLOWED && p.hurt == 1);
+        wd_tick(&p, WD_THREE_HITS, 0, 0, 1, WD_RECOVERY);
+        assert(hit(&p, WD_THREE_HITS, who, sample, &h) == WD_HURT && p.hurt == 2);
+        assert(wd_pickup(&p, WD_THREE_HITS, who, WD_MUSHROOM, &stock) && p.hurt == 1 && stock == 0);
+        stock = 1;
+        assert(!wd_pickup(&p, WD_THREE_HITS, who, WD_MUSHROOM, &stock) && p.hurt == 1 && stock == 1);
+        assert(wd_pickup(&p, WD_THREE_HITS, who, WD_POWER_UP, &stock) && !p.hurt && stock == 0);
+        for (int n = 1; n <= 3; n++) {
+            wd_tick(&p, WD_THREE_HITS, 0, 0, 1, WD_RECOVERY);
+            assert(hit(&p, WD_THREE_HITS, who, sample, &h) == (n < 3 ? WD_HURT : WD_KILL));
+        }
+        assert(!p.hurt && h.damage == 1);
+    }
     puts("ok");
     return 0;
 }
@@ -142,6 +192,8 @@ static void recomp_store8(Ctx *c, uint64_t a, uint64_t v) { (void)c; mem[a] = (u
 static void recomp_store16(Ctx *c, uint64_t a, uint64_t v) { uint16_t w = (uint16_t)v; (void)c; memcpy(mem + a, &w, 2); }
 static void recomp_store32(Ctx *c, uint64_t a, uint64_t v) { uint32_t w = (uint32_t)v; (void)c; memcpy(mem + a, &w, 4); }
 static void hos_log(const char *text, ...) { (void)text; }
+static int64_t now_ns = 1000000000;
+static int64_t hos_now_ns(void) { return now_ns; }
 '''
 
 PICKUPS = r'''
@@ -383,7 +435,68 @@ int main(void) {
         hos_wonder_checkpoint(&ctx, ITEM_NODE);
         assert(is_hurt(1));
     }
+    /* The first hit seen by the real host hook immediately exposes the right bandage bit.
+       A further eligible hit after recovery kills in two-hit mode and clears it. */
+    for (uint32_t type = 7; type <= 11; ++type) {
+        memset(wd_players, 0, sizeof wd_players);
+        option = WD_TWO_HITS, online = 0;
+        player(0, type);
+        const uint64_t d = damage_component(0);
+        mem[MANAGER + 0xf68] = 0;
+        hos_wonder_damage_tick(&ctx, d, MANAGER_GLOBAL);
+        assert(hos_wonder_bandages() == 0);
+        qualifying_hit(d, type);
+        assert(hos_wonder_bandages() == (1u << (type - 7)));
+        for (int i = 0; i < 120; i++) hos_wonder_damage_tick(&ctx, d, MANAGER_GLOBAL);
+        qualifying_hit(d, type);
+        assert(recomp_load16(&ctx, d + 0x90) == 1);
+        assert(hos_wonder_bandages() == 0);
+    }
+    // Three-hit pickups and checkpoint healing exercise the actual host callbacks.
+    option = WD_THREE_HITS, online = 0;
+    memset(wd_players, 0, sizeof wd_players);
+    player(0, 8); player(1, 7);
+    for (int receiver = 0; receiver < 2; ++receiver) {
+        wd_players[0].hurt = 1; reserve = NULL;
+        pick(0, receiver, "ItemKinoko");
+        assert(is_hurt(0) == 1 && reserve && !strcmp(reserve, "ItemKinoko"));
+        wd_players[0].hurt = 2; reserve = "ItemDrillSuit";
+        put32(MESSAGE + 0x20, 1);
+        pick(0, receiver, "ItemBalloon");
+        assert(is_hurt(0) == 1 && !strcmp(reserve, "ItemDrillSuit"));
+        wd_players[0].hurt = 2;  // From one hit remaining straight to full.
+        pick(0, receiver, "ItemFireFlower");
+        assert(!is_hurt(0) && !strcmp(reserve, "ItemDrillSuit"));
+    }
+    put32(ITEM_CONTEXT, 1);
+    put32(ITEM_CONTEXT + 4, 7);
+    for (uint32_t type = 7; type <= 11; ++type) {
+        put32(ITEM_CONTEXT + 4, type);
+        for (int lost = 0; lost <= 2; ++lost) {
+            wd_players[0].hurt = 2; wd_players[1].hurt = lost;
+            wd_players[1].mode = WD_THREE_HITS;
+            wd_players[1].recovery = 13.0f;
+            wd_dirty = 0;
+            hos_wonder_checkpoint(&ctx, ITEM_NODE);
+            assert(is_hurt(0) == 2 && is_hurt(1) == (lost ? lost - 1 : 0));
+            assert(wd_dirty == (lost != 0) && wd_players[1].recovery == 13.0f);
+            assert(!strcmp(reserve, "ItemDrillSuit"));
+        }
+    }
+    wd_dirty=1;
+    wd_players[0].mode = wd_players[1].mode = WD_THREE_HITS;
+    wd_players[0].seen_ns = wd_players[1].seen_ns = now_ns;
+    wd_players[0].skin = 8; wd_players[1].skin = 7;
+    assert(hos_wonder_bandages() == 3u);
+    wd_players[1].skin = 8; wd_players[1].hurt = 0;
+    assert(hos_wonder_bandages() == 0);  // Do not paint a healthy duplicate.
+    wd_players[1].seen_ns = 0;
+    assert(hos_wonder_bandages() == 2u);
+    now_ns += 1000000001;
+    assert(hos_wonder_bandages() == 0);
+
     option = WD_TWO_HITS, online = 0;
+    hurt(1);
     put32(ITEM_CONTEXT, 12);
     hos_wonder_checkpoint(&ctx, ITEM_NODE);
     assert(is_hurt(1));

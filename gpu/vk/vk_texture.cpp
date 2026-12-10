@@ -67,6 +67,7 @@
 #include "astc_bc_policy.h"
 #include "astc_reuse.h"
 #include "yoshi_textures.h"
+#include "wonder_bandage.h"
 #include "drawn_writeback.h"
 #include "vram_compact.h"
 #include "commit_room.h"
@@ -1856,17 +1857,29 @@ void upload_frame_report() {
     for (UpStat& u : up_frame) u = {};
     up_slowest.clear();
 }
-bool upload_inner(Texture& tex, const Ranges* dirty);
+bool upload_inner(Texture& tex, const Ranges* dirty, bool bandage);
+bool show_bandage(const Texture& tex) {
+    return tex.wonder_bandage >= 0 && host->wonder_bandages &&
+           (host->wonder_bandages() & (1u << tex.wonder_bandage));
+}
 /// (Wonder) A Yoshi texture (yoshi_textures.h), by its size and then its top level's bytes as the game holds them: its place
 /// in the table, -1 any other texture
-int yoshi_match(const Texture& tex) {
+int yoshi_match(Texture& tex) {
     if (!tex.astc || tex.type != VK_IMAGE_TYPE_2D || tex.layers != 1 || tex.skip || !yoshi_colour::size_known(tex.width, tex.height))
         return -1;
     const LevelGeo g = level_geo(tex, 0);
     if (!g.swizzled || g.offset + g.swizzled > tex.guest_size) return -1;
     std::vector<uint8_t> scratch;
     const uint8_t* bytes = guest_bytes(tex.gpu + g.offset, g.swizzled, scratch);
-    return yoshi_colour::find(astc_reuse::xxh64(bytes, g.swizzled, 0), tex.width, tex.height);
+    const uint64_t hash = astc_reuse::xxh64(bytes, g.swizzled, 0);
+    tex.wonder_bandage = (int8_t)wonder_bandage::surface(hash, tex.width, tex.height);
+    if (tex.wonder_bandage >= 0) {
+        static std::atomic<unsigned> told{0};
+        if (told.load(std::memory_order_relaxed) < 24 && told++ < 24)
+            logf("vk: wonder bandage surface #%u skin %d (%ux%u, %016llx)",
+                 tex.id, (int)tex.wonder_bandage, tex.width, tex.height, (unsigned long long)hash);
+    }
+    return yoshi_colour::find(hash, tex.width, tex.height);
 }
 // (longshot, smoothness: textures prepared ahead, further down) a first upload a draw asked for is remembered
 thread_local bool ahead_running = false;
@@ -1879,8 +1892,15 @@ bool upload(Texture& tex, const Ranges* dirty) {
     const auto t0 = std::chrono::steady_clock::now();
     up_route = UP_CPU;
     const uint32_t yoshi_serial = yoshi_colour::g_serial.load();   // (before the colours are read)
-    const bool ok = upload_inner(tex, dirty);
-    if (ok) tex.yoshi_serial = yoshi_serial;
+    const bool bandage = show_bandage(tex);
+    const bool ok = upload_inner(tex, tex.wonder_bandage_shown != bandage ? nullptr : dirty, bandage);
+    if (tex.wonder_bandage_shown != bandage) {
+        static std::atomic<unsigned> told{0};
+        if (told.load(std::memory_order_relaxed) < 60 && told++ < 60)
+            logf("vk: wonder bandage #%u skin %d %s upload %s", tex.id, (int)tex.wonder_bandage,
+                 bandage ? "injured" : "clear", ok ? "recorded" : "failed");
+    }
+    if (ok) { tex.yoshi_serial = yoshi_serial; tex.wonder_bandage_shown = bandage; }
     const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     frame_upload_ns.fetch_add(ns, std::memory_order_relaxed);
     std::lock_guard lk(up_mu);
@@ -1917,7 +1937,7 @@ void reuse_released(const nvn_tex* t) {
     auto [a, b] = by_gpu.equal_range(t->gpu);
     for (auto it = a; it != b; ++it) {
         Texture* x = it->second;
-        if (!x->astc || !x->blocks_hash || !x->uploaded || x->gpu_written || x->freed_listed || x->reuse_retire) continue;
+        if (x->wonder_bandage >= 0 || !x->astc || !x->blocks_hash || !x->uploaded || x->gpu_written || x->freed_listed || x->reuse_retire) continue;
         if (x->d.format != t->d.format || x->d.width != t->d.width || x->d.height != t->d.height ||
             x->d.depth != t->d.depth || x->d.levels != t->d.levels || x->d.target != t->d.target)
             continue;
@@ -2090,7 +2110,7 @@ bool upload_never(const Texture& tex) {
            // rendered, not uploaded)
            tex.aspect == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
 }
-bool upload_inner(Texture& tex, const Ranges* dirty) {
+bool upload_inner(Texture& tex, const Ranges* dirty, bool bandage) {
     PROF(PROF_UPLOAD);
     if (upload_never(tex)) return false;
     const uint64_t total = tex.guest_size;
@@ -2115,14 +2135,14 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
     const yoshi_colour::Texel* yoshi = tex.yoshi >= 0 ? &yoshi_colour::kTextures[tex.yoshi] : nullptr;
     const int paint = yoshi ? yoshi_colour::custom(yoshi->variant) : -1;
     if (tex.astc) tex.blocks_hash = 0;
-    if (tex.astc && !yoshi) {
+    if (tex.astc && !yoshi && tex.wonder_bandage < 0) {
         if (!dirty && !tex.uploaded && reuse_upload(tex, total)) return up_route = UP_ASTC, true;
     }
-    if (tex.astc && paint < 0 && (up_route = UP_ASTC, upload_astc_gpu(tex, total, dirty))) return true;
+    if (tex.astc && !bandage && paint < 0 && (up_route = UP_ASTC, upload_astc_gpu(tex, total, dirty))) return true;
     up_route = UP_CPU;
     if (tex.bc) return false;   // (no CPU path into BC3)
     // (the GPU's unswizzle reads guest memory as it is: not where the capture kept the storage as it was at its submit)
-    if (paint < 0 && !(tex.gpu < (1ull << 40) && memory_has_shadow(tex.gpu, total)) && upload_unswizzle_gpu(tex, total, dirty))
+    if (!bandage && paint < 0 && !(tex.gpu < (1ull << 40) && memory_has_shadow(tex.gpu, total)) && upload_unswizzle_gpu(tex, total, dirty))
         return up_route = UP_GPU, true;
     const bool linear = nvn_tex_is_linear(&tex.d);
     int widen_from = 0;
@@ -2270,11 +2290,14 @@ bool upload_inner(Texture& tex, const Ranges* dirty) {
                     st_unswizzle_ns +=
                         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - u0).count();
                 }
-                if (tex.astc && paint >= 0) {   // (not in the staging memory, which is slow to read back)
+                if (tex.astc && (paint >= 0 || bandage)) {   // (not in the staging memory, which is slow to read back)
                     std::vector<uint8_t> texels((size_t)g.w * px_h * 4);
                     Tegra::Texture::ASTC::DecompressSerial(std::span<const uint8_t>(blocks, block_bytes), g.w, px_h, 1,
                                                            (u32)tex.block_w, (u32)tex.block_h, std::span<uint8_t>(texels));
-                    yoshi_colour::recolour(texels.data(), (int)g.w, (int)px_h, yoshi->variant, yoshi->kind, (uint32_t)paint);
+                    if (paint >= 0)
+                        yoshi_colour::recolour(texels.data(), (int)g.w, (int)px_h, yoshi->variant, yoshi->kind, (uint32_t)paint);
+                    if (bandage)
+                        wonder_bandage::apply(texels.data(), g.w, px_h, g.h, y0 * tex.block_h, tex.wonder_bandage);
                     std::memcpy(out, texels.data(), texels.size());
                 } else if (tex.astc) {
                     Tegra::Texture::ASTC::DecompressSerial(std::span<const uint8_t>(blocks, block_bytes), g.w, px_h, g.d,
@@ -2682,7 +2705,7 @@ Texture* create(const Key& key, const nvn_tex* t, VkFormat vf, bool astc, int bw
                 logf("vk: Yoshi texture: Yoshi %d, kind %d, %ux%u, colour %06x (ffffffff: the game's)", y.variant, (int)y.kind,
                      x.width, x.height, (unsigned)yoshi_colour::custom(y.variant));
         }
-        const bool bc_candidate = astc && x.yoshi < 0 && !(x.skip && x.layers == 1) && x.type == VK_IMAGE_TYPE_2D &&
+        const bool bc_candidate = astc && x.yoshi < 0 && x.wonder_bandage < 0 && !(x.skip && x.layers == 1) && x.type == VK_IMAGE_TYPE_2D &&
                                   x.samples == VK_SAMPLE_COUNT_1_BIT && x.width <= kBcDim && x.height <= kBcDim &&
                                   px * x.layers * 4 >= min_bytes;
         if (bc_candidate && uneven && amd_fix) {
@@ -3369,7 +3392,9 @@ Texture* texture_touch(Texture* tex, bool for_sampling) {
     if (!for_sampling) return tex;
     if (upload_defer(*tex)) return nullptr;
     // (Wonder: the player changed a Yoshi colour in the menu: this texture again, whole)
-    if (tex->yoshi >= 0 && tex->uploaded && tex->yoshi_serial != yoshi_colour::g_serial.load()) upload(*tex, nullptr);
+    if (tex->uploaded && ((tex->yoshi >= 0 && tex->yoshi_serial != yoshi_colour::g_serial.load()) ||
+                         (tex->wonder_bandage >= 0 && tex->wonder_bandage_shown != show_bandage(*tex))))
+        upload(*tex, nullptr);
     // contents: from guest memory unless the GPU wrote the image (then it is the content, unless the texture was
     // finalized since and the CPU writes its memory again). What the CPU writes into it after the GPU's write is taken
     // all the same, those ranges alone, the rest staying the GPU's: Eden's texture cache takes a CPU write over the
@@ -4515,6 +4540,8 @@ bool texture_touch_quick(Texture* tex, bool for_sampling) {
     tex->last_frame = frame_no;   // (the same values whichever thread stores them)
     tex->last_value = rec_value;
     if (!for_sampling) return true;
+    // Cached bindings must still take the refresh path after the damage state changes.
+    if (tex->wonder_bandage >= 0 && tex->wonder_bandage_shown != show_bandage(*tex)) return false;
     if (tex->gpu_written && !tex->released && !tex->only_cleared) return true;
     return tex->uploaded && tex->checked_epoch == epoch;
 }

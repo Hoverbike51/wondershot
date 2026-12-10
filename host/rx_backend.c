@@ -496,6 +496,8 @@ int hos_cheat_info(int i, const char **name, const char **mod, const char **note
 void hos_cheat_set(int i, int on);
 
 int nvn_output_preview_request(uint32_t width, uint32_t height);
+uint32_t hos_wonder_bandages(void);
+
 static const MkwVkHost vk_host = {
     MKWVK_API_VERSION, host_log, hos_guest_base, hos_guest_size, hos_gpu_ptr, nvn_gpu_guest, nvn_gpu_read,
     nvn_gpu_write, host_collect, host_free_pages, host_mark_written, hos_ticks, hos_now_ns, nvn_tex_layout,
@@ -520,6 +522,7 @@ static const MkwVkHost vk_host = {
     host_wonder_wide_ui,
     host_romfs_file, hos_lang_installed,   /* (version 46) */
     hos_console_state, hos_console_set, hos_log_read,   /* (version 47, Wondershot: Debug > Show console, host/hos_console.c) */
+    hos_wonder_bandages,   /* (version 48, Wondershot) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
