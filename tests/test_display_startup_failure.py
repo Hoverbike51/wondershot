@@ -46,10 +46,13 @@ def main():
     # through window-creation failure. Successful event/render handling is outside
     # this fixture: stop at its first normal window assignment, with a marker.
     loop = function(display, "void hos_display_loop(void)")
-    loop = loop[:loop.index("    vk_window.window = window;")] + "    ++visible_window_started;\n}\n"
+    window = function(display, "static void create_window(void) {")
+    window = window[:window.index("    vk_window.window = window;")] + "    ++visible_window_started;\n}\n"
+    loop = loop[:loop.index("    CloseHandle(CreateThread(")] + "}\n"
     app_main = function(host, "int main(int argc, char **argv)").replace("int main(", "int app_main(", 1)
     # Include the real title helper used by both initialization and window creation.
     actual = "\n\n".join([function(display, "static const char *window_title("),
+                             window, function(display, "void wonder_live_publish("),
                              function(display, "int hos_display_init(void)"),
                              function(display, "void hos_display_start(void)"), loop, app_main])
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0

@@ -29,7 +29,7 @@ FIXTURE = r'''#include <algorithm>
 #define _Static_assert static_assert   /* (rx_nvn.h is C) */
 #endif
 #include "vk_api.h"
-enum MenuTab { TAB_GRAPHICS = 0, TAB_MODS = 4 };
+%TABS%
 const MkwVkHost* host;
 struct FakeMod { const char* name; int on; };
 static FakeMod fmods[3] = {{"a", 1}, {"b", 0}, {"c", 1}};
@@ -143,9 +143,10 @@ def main():
     need('restart_names[mods_slot] = "the mods"' in menu and "host->mods_changed()" in menu,
          "the restart question does not count the mods' order and switches")
     body = menu[menu.index("bool can_mods() {"):menu.index("/// The Mods tab's rows and help")]
+    tabs = re.search(r"enum MenuTab \{.*?^\};", menu, flags=re.MULTILINE | re.DOTALL).group()
     with tempfile.TemporaryDirectory(prefix="mods-menu-") as tmp:
         tmp = Path(tmp)
-        (tmp / "fixture.cpp").write_text(FIXTURE.replace("%BODY%", body), encoding="utf-8")
+        (tmp / "fixture.cpp").write_text(FIXTURE.replace("%TABS%", tabs).replace("%BODY%", body), encoding="utf-8")
         exe = tmp / "fixture"
         subprocess.run([a.cxx, "-std=c++20", "-I", str(ROOT / "gpu/vk"), str(tmp / "fixture.cpp"), "-o", str(exe)], check=True)
         r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)

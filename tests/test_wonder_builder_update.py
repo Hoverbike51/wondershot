@@ -91,6 +91,13 @@ class BuilderUpdateTests(unittest.TestCase):
             wonder.extract_builder(zip_path, self.base / "staging")
         self.assertFalse((self.base / "outside").exists())
 
+    def test_windows_reserved_names_are_rejected_on_older_python(self):
+        import ntpath
+        for name in ("CON.txt", "LPT\u00b2", "cache ", "invalid:name", "bad\x1f"):
+            with self.subTest(name=name), patch.object(ntpath, "isreserved", new=None, create=True):
+                self.assertTrue(wonder._reserved_builder_name(name))
+        self.assertFalse(wonder._reserved_builder_name("console.txt"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,7 +72,8 @@ class Reaped(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="run-all-reap-"))
         (self.tmp / "tests").mkdir()
         (self.tmp / "nx2").mkdir()
-        shutil.copy(ROOT / "tests" / "run_all.py", self.tmp / "tests" / "run_all.py")
+        for name in ("run_all.py", "compiler_command.py"):
+            shutil.copy(ROOT / "tests" / name, self.tmp / "tests" / name)
         self.spinner = self.tmp / "tests" / "spinner.txt"
         self.check_pid = self.tmp / "tests" / "check.pid"
 

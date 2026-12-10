@@ -54,8 +54,9 @@ void StatsQuery::copy_args(VkCommandBuffer, const DrawArgs&, uint32_t) {}
 void StatsQuery::copy_watch(VkCommandBuffer, uint32_t) {}
 void StatsQuery::gpu_dump(VkCommandBuffer, const NvnState&, uint64_t, bool) {}
 @REPORT@
+static const char* report_path;
 static std::string report(uint32_t n) {
-    FILE* f = std::tmpfile();
+    FILE* f = std::fopen(report_path, "w+b");
     assert(f);
     stats_code_keys(f, n);
     std::rewind(f);
@@ -66,7 +67,9 @@ static std::string report(uint32_t n) {
     std::fclose(f);
     return text;
 }
-int main() {
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    report_path = argv[1];
     DrawArgs d;
     Program p{0x100, {0x11, 0x22, 0x33, 0x44}};
     enabled = false; { StatsQuery q(1, p, d); }
@@ -134,7 +137,7 @@ def main():
         cpp.write_text(source, encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(exe)],
                        check=True, timeout=120)
-        result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=10)
+        result = subprocess.run([str(exe), str(Path(tmp) / "report.txt")], capture_output=True, text=True, timeout=10)
         assert result.returncode == 0, result.stdout + result.stderr
         assert "PASS native code snapshots/report" in result.stdout, "fixture did not complete"
         print(result.stdout.strip())

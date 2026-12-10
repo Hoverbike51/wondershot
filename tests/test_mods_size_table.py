@@ -1,15 +1,16 @@
 """Game-free: a mod's resource size table and the button prompts' (host/prompts.c, host/mods.c). The game reads one size
 table, and the prompts' fonts are larger than the game's: before, a mod that shipped its own table won and the prompts
-switched their font off (the Switch's icons in every text while a randomizer seed was loaded). Now the mod's table is served
-with the prompts' entries merged into it. On made-up tables, no game data:
+switched their font off (the Switch's icons in every text while a randomizer seed was loaded). The runtime now combines
+size increases over the game's table with the prompts' entries, without dropping increases from other enabled mods.
+The fixtures use made-up tables, no game data:
 
 - merge_restbl, cut out of host/prompts.c: the mod's entries with the prompts' larger ones and those it lacks, hashed and
   named, sorted as the game's; tables it cannot merge refused (not a RESTBL, a wrong length, other name fields, out of order);
 - (Linux: host/posix's file calls) host/mods.c and host/prompts.c as they are, over real folders, with zstd's decoder: what the
   game is served for the size table, the font and a mod's file with no mod, a mod with a table, a mod with two versions'
   tables (only the game's table name seeds the merge, whether the font or table is opened first), a mod without one that grows
-  a file, two mods with tables (the one that sorts last is the base), a mod table that cannot be merged (served as it is, the
-  game's own icons), no table of the prompts' (the mod's as it is, the icons kept), a mod with its own font (its font, the
+  a file, two mods with tables (size increases from both are kept), a mod table that cannot be merged (served as it is, the
+  game's own icons), no table of the prompts' (the mod's increases merged into the game's, the icons kept), a mod with its own font (its font, the
   merged table), and, with the zstandard package, a table compressed as Clawshot writes it and one whose frame does not give
   its size.
 
@@ -27,15 +28,17 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path, PurePosixPath
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLE = "System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs"
 OTHER = "System/Resource/ResourceSizeTable.Product.110.Nin_Ounce_NVN2.rsizetable.zs"
 FONT = "Font2/Scalable/External.Nin_Ounce_NVN2.bfotf.zs"
 GROWN = "Banc/Test/Test_Static.bcett.byml.zs"
+MERGED_TABLE = "game/modcache/rsizetable.zs"
 ZSTD = ROOT / "third_party/zstd/lib"
 ZSTD_SOURCES = ["common/debug.c", "common/entropy_common.c", "common/error_private.c", "common/fse_decompress.c",
                 "common/xxhash.c", "common/zstd_common.c", "decompress/huf_decompress.c", "decompress/zstd_ddict.c",
@@ -342,7 +345,7 @@ int main(int argc, char **argv) {
 
     documented_example_checks(exe, tmp / "documented-example")
 
-    def case(name, mods, ours=OURS, opens=(TABLE, FONT)):
+    def case(name, mods, ours=OURS, opens=(TABLE, FONT), game_files=None, game_table=None):
         """a game folder with the prompts (the faces' font, ours as their table unless None) and mods {folder: {path: bytes}};
         the fixture opens each of opens: {path: what was served}, the merged table's content if served, the log"""
         top = tmp / name
@@ -350,7 +353,10 @@ int main(int argc, char **argv) {
         (game / "prompts/xbox").mkdir(parents=True)
         (game / "longshot_options.ini").write_text("button_prompts=2\n")   # (Xbox: no controller asked for)
         (game / "romfs" / TABLE).parent.mkdir(parents=True)
-        (game / "romfs" / TABLE).write_bytes(frame(restbl(*GAME)))
+        (game / "romfs" / TABLE).write_bytes(frame(restbl(*GAME) if game_table is None else game_table))
+        for rel, data in (game_files or {}).items():
+            (game / "romfs" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (game / "romfs" / rel).write_bytes(data)
         (game / "prompts/External.bfotf").write_bytes(struct.pack("<I", 0x18029A7F) + bytes(28))   # (every face's: one font)
         if ours is not None:
             (game / "prompts/rsizetable.zs").write_bytes(frame(ours))
@@ -368,7 +374,7 @@ int main(int argc, char **argv) {
                 what = what.replace("\\", "/")
                 served[rel] = what if what == "(the game's)" else os.path.relpath(what, top).replace("\\", "/")
         table = served.get(TABLE, "")
-        content = unframe((top / table).read_bytes()) if table == "game/cache/prompts/rsizetable.mod.zs" else None
+        content = unframe((top / table).read_bytes()) if table == MERGED_TABLE else None
         return served, content, out
 
     mod_file = "mods/%s/romfs/" + TABLE
@@ -378,41 +384,55 @@ int main(int argc, char **argv) {
     # a mod with a table: the mod's with ours merged in, and the font; in either order of opening
     for i, opens in enumerate(((TABLE, FONT), (FONT, TABLE))):
         served, content, log = case("one-%d" % i, {"seed": {TABLE: frame(MOD_B)}}, opens=opens)
-        check(served == {TABLE: "game/cache/prompts/rsizetable.mod.zs", FONT: "game/cache/prompts/External.bfotf.zs"},
+        check(served == {TABLE: MERGED_TABLE, FONT: "game/cache/prompts/External.bfotf.zs"},
               "a mod with a table: %s\n%s" % (served, log))
         check(content == merged(MOD_B, OURS), "a mod with a table: the merged table's entries")
-        check("with the button prompts' sizes merged in" in log and "1 entries raised or added" in log, "its log:\n" + log)
+        check("1 tables of mods merged (3 entries)" in log, "its log:\n" + log)
     # Both tables are made up. The extra version sorts first in the old hash lookup.
     version_errors = []
     for i, opens in enumerate(((TABLE, FONT), (FONT, TABLE))):
         served, content, log = case("versions-%d" % i, {"seed": {TABLE: frame(MOD_B), OTHER: frame(MOD_A)}}, opens=opens)
-        if served != {TABLE: "game/cache/prompts/rsizetable.mod.zs", FONT: "game/cache/prompts/External.bfotf.zs"}:
+        if served != {TABLE: MERGED_TABLE, FONT: "game/cache/prompts/External.bfotf.zs"}:
             version_errors.append("two table versions, %s first: %s\n%s" % ("table" if i == 0 else "font", served, log))
         if content != merged(MOD_B, OURS):
             version_errors.append("two table versions, %s first: the merge is not the opened table's" % ("table" if i == 0 else "font"))
         if "Product.110" in log:
             version_errors.append("two table versions: the other one was read:\n" + log)
     check(not version_errors, "\n".join(version_errors))
-    # a mod without a table that grows a file: our table (its entry is still the game's), its file, the font
-    served, _, log = case("grows", {"grown": {GROWN: frame(b"x" * 4096)}}, opens=(TABLE, GROWN, FONT))
-    check(served == {TABLE: "game/prompts/rsizetable.zs", GROWN: mod_file.replace(TABLE, GROWN) % "grown",
+    # A mod without a table adds a placement file: the merged table estimates space for it.
+    served, content, log = case("grows", {"grown": {GROWN: frame(b"x" * 4096)}}, opens=(TABLE, GROWN, FONT))
+    check(served == {TABLE: MERGED_TABLE, GROWN: mod_file.replace(TABLE, GROWN) % "grown",
                      FONT: "game/cache/prompts/External.bfotf.zs"}, "a mod without a table: %s" % served)
-    # two mods with tables: the one that sorts last is the base (its entries; the other's raise is not in it)
+    # The authored 4096-byte BYML gets 112% plus 8192 bytes, rounded up to 4096-byte alignment.
+    grown_key = zlib.crc32(GROWN.removesuffix(".zs").encode())
+    check(content == merged(OURS, restbl([(grown_key, 16384)])), "new mod file's estimated allocation")
+    # A replacement grows an existing 1024-byte file by 4x; its 2048-byte allocation must grow to 8192.
+    old_entry = restbl([(grown_key, 2048)])
+    served, content, log = case("replaces-larger", {"grown": {GROWN: frame(b"x" * 4096)}},
+                                ours=merged(OURS, old_entry), opens=(TABLE, GROWN, FONT),
+                                game_files={GROWN: frame(b"x" * 1024)}, game_table=merged(restbl(*GAME), old_entry))
+    check(served == {TABLE: MERGED_TABLE, GROWN: mod_file.replace(TABLE, GROWN) % "grown",
+                     FONT: "game/cache/prompts/External.bfotf.zs"}, "larger replacement: %s" % served)
+    check(content == merged(OURS, restbl([(grown_key, 8192)])), "replacement's expanded allocation")
+    # Size increases from both same-version mods survive, regardless of ordinary file-list priority.
     served, content, log = case("two", {"01-a": {TABLE: frame(MOD_A)}, "02-b": {TABLE: frame(MOD_B)}})
-    check(served[TABLE] == "game/cache/prompts/rsizetable.mod.zs" and content == merged(MOD_B, OURS), "two mods: %s" % served)
-    check(("02-b" in log.split("with the button prompts' sizes")[0].splitlines()[-1]), "two mods: 02-b's table:\n" + log)
+    check(served[TABLE] == MERGED_TABLE and content == merged(merged(MOD_B, OURS), MOD_A), "two mods: %s" % served)
+    check("2 tables of mods merged (4 entries)" in log, "two mods: both tables are merged:\n" + log)
     check(served[FONT] == "game/cache/prompts/External.bfotf.zs", "two mods: the font")
     # a mod table that cannot take ours: as it is, and the game's own icons
     served, _, log = case("bad", {"bad": {TABLE: frame(b"NOT A TABLE" * 4)}})
     check(served == {TABLE: mod_file % "bad", FONT: "(the game's)"}, "a table that cannot be merged: %s" % served)
     check("not a resource size table as the game's" in log and "the game's own icons in texts" in log, "its log:\n" + log)
-    # no table of ours (the faces' fonts fit the game's entry): the mod's as it is, and the font
-    served, _, log = case("no-ours", {"seed": {TABLE: frame(MOD_B)}}, ours=None)
-    check(served == {TABLE: mod_file % "seed", FONT: "game/cache/prompts/External.bfotf.zs"}, "no table of ours: %s" % served)
+    # No table of ours needed: merge the mod into the game's original table, and keep the font.
+    served, content, log = case("no-ours", {"seed": {TABLE: frame(MOD_B)}}, ours=None)
+    check(served == {TABLE: MERGED_TABLE, FONT: "game/cache/prompts/External.bfotf.zs"}
+          and content == merged(MOD_B, restbl(*GAME)), "no table of ours: %s" % served)
     # a mod with a table and the font of its own: its font wins, its table still gets ours
-    served, content, log = case("own-font", {"seed": {TABLE: frame(MOD_B), FONT: b"a mod's own font"}})
-    check(served == {TABLE: "game/cache/prompts/rsizetable.mod.zs", FONT: mod_file.replace(TABLE, FONT) % "seed"}
-          and content == merged(MOD_B, OURS), "a mod with its own font: %s" % served)
+    served, content, log = case("own-font", {"seed": {TABLE: frame(MOD_B), FONT: frame(b"a mod's own font")}})
+    font_key = zlib.crc32(FONT.removesuffix(".zs").encode())
+    with_font = merged(merged(MOD_B, OURS), restbl([(font_key, 12288)]))
+    check(served == {TABLE: MERGED_TABLE, FONT: mod_file.replace(TABLE, FONT) % "seed"}
+          and content == with_font, "a mod with its own font: %s\n%s" % (served, log))
     # the texts' PC wording (host/texts.c): the build's file for a language it reworded and the game's own for one it did not;
     # a mod's own text file before ours; HOS_TEXTS=0
     text, other = "Mals/USen.Product.110.sarc.zs", "Mals/JPja.Product.110.sarc.zs"
@@ -445,7 +465,7 @@ int main(int argc, char **argv) {
     check(served == {text: "mods/seed/romfs/" + text, other: "(the game's)"}, "a mod's own texts: %s\n%s" % (served, log))
     served, log = texts_case("texts-off", off=True)
     check(served == {text: "(the game's)", other: "(the game's)"} and "HOS_TEXTS=0" in log, "HOS_TEXTS=0: %s\n%s" % (served, log))
-    n = 13
+    n = 14
     if zstandard:   # (Clawshot writes its table at level 19, with the frame's size: zstandard's default)
         served, content, log = case("level19", {"seed": {TABLE: zstandard.ZstdCompressor(level=19).compress(MOD_B)}})
         check(content == merged(MOD_B, OURS), "a compressed mod table: %s" % served)
@@ -455,7 +475,7 @@ int main(int argc, char **argv) {
               "a frame without its size: %s" % served)
         n += 2
     print("ok: %d cases served as they should: no mod, a mod with a table, two table versions in both open orders, "
-          "one that grows a file without, two mods, a table that cannot be merged, no table of ours, a mod's own font, the texts' PC wording (ours, a mod's, off)%s"
+          "mods that add or grow a file without a table, two mods, a table that cannot be merged, no table of ours, a mod's own font, the texts' PC wording (ours, a mod's, off)%s"
           % (n, ", compressed and size-less frames" if zstandard else " (no zstandard: compressed frames not tried)"))
 
 

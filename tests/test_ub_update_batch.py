@@ -255,7 +255,9 @@ def main():
     work = (vk / "vk_work.h").read_text(encoding="utf-8")
     # (vk_work.h's counts: the thread's work_epoch and other_work_since_barrier, declared there, and note_work /
     # note_other_work; defined here as vk_texture.cpp defines them)
-    note = between(work, "namespace mkwvk {", "} // namespace mkwvk")[len("namespace mkwvk {"):]
+    start = work.index("extern thread_local uint64_t work_epoch;")
+    stop = work.index("/// (vk_gprof.cpp", start)
+    note = work[start:stop]
     for want in ("extern thread_local uint64_t work_epoch;", "extern thread_local bool other_work_since_barrier;",
                  "inline void note_work()", "inline void note_other_work()"):
         if want not in note:
@@ -265,7 +267,12 @@ def main():
                 for name in ("vkCmdPipelineBarrier2", "vkCmdUpdateBuffer", "vkCmdCopyBuffer")]
     prefix = PREFIX.replace("@@BUFFERREF@@", block((vk / "vk_internal.h").read_text(encoding="utf-8"), "struct BufferRef {")) \
                    .replace("@@UBUPDATE@@", block(replay, "struct UbUpdate {") + ";")
-    source = (prefix + note + "\n}\n" + "\n".join(wrappers) + "\nnamespace mkwvk {\n" + declaration + "\n" + barrier + "\n" +
+    # Use the actual work-counting wrappers. Route the recorder calls into
+    # the deterministic fake driver (equivalent to recorder mode off).
+    sinks = ("vkCmdPipelineBarrier2", "vkCmdUpdateBuffer", "vkCmdCopyBuffer")
+    route = "namespace rec {\n" + "".join(f"constexpr auto rx_{name} = &::vkx::{name};\n" for name in sinks) + "}\n"
+    source = (prefix + note + route + "\n}\n#define MKWVK_GLUE(...) ((void)0)\n" + "\n".join(wrappers) +
+              "\nnamespace mkwvk {\n" + declaration + "\n" + barrier + "\n" +
               "\n".join(parts) + SUFFIX)
     overlap = ("    if (next != b.held.end() && next->first < at + k) return false;\n"
                "    if (next != b.held.begin() && std::prev(next)->second > at) return false;\n")

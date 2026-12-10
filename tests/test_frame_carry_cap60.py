@@ -44,6 +44,11 @@ FIXTURE = r'''#define _CRT_SECURE_NO_WARNINGS
 static int fails;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); fails++; } } while (0)
 typedef void Ctx;
+/* No guest named-event manager in this timing fixture. */
+static uint64_t recomp_load64(Ctx *ctx, uint64_t addr) { (void)ctx; (void)addr; return 0; }
+static volatile int wonder_online_hold;
+void rx_option_set(int id, int value) { (void)id; (void)value; }
+
 typedef int SRWLOCK;   /* (one thread here) */
 #define SRWLOCK_INIT 0
 #define AcquireSRWLockExclusive(l) ((void)(l))
@@ -66,6 +71,7 @@ volatile float hos_text_scale, hos_camera_scale;
 @OPTS@
 int rx_option(int id, int otherwise) { return id == 0 && getenv("T_PER_FRAME") ? 0 : otherwise; }
 volatile uint64_t hos_step_probe = 0x2000, hos_res_module;
+volatile uint64_t hos_wonder_step_probe;
 volatile uint32_t hos_frame_seconds_bits;
 static int64_t hos_now_ns(void) { return now; }
 @HOST@

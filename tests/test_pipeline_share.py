@@ -182,7 +182,8 @@ def check_python(tmp):
     vals = {"handheld_profile": "1", "dlss": "2", "hdr": "2", "frame_generation": "0"}
     assert share.output_text(vals) == "1536x864 (Handheld profile)"
     assert share.upscaler_text(vals) == "NVIDIA DLAA, Native"
-    assert share.framegen_hdr_text(vals) == "Off / Native (the game's)"
+    assert share.framegen_hdr_text(vals) == "Off / On"
+    assert share.framegen_hdr_text({**vals, "hdr": "1"}) == "Off / On"
     assert share.output_text({}) == "2048x1152 (the game's own)"
     assert share.upscaler_text({"dlss": "0", "resolution": "0"}) == "Game's own, Auto (dynamic)"
     assert share.upscaler_text({"dlss": "3", "resolution": "4", "output_res": "3840x2160"}) == "AMD FSR 3.1, Performance 50% (1920x1080)"
@@ -313,17 +314,18 @@ def check_sources():
     m = re.search(r"const char\* tx_framegen\(int v\) \{\s*static const char\* t\[\] = \{(.*?)\};", menu, re.S)
     assert m and tuple(re.findall(r'"([^"]*)"', m.group(1))) == share.FRAMEGEN, "Frame generation's names differ from the menu's"
     hdr = (ROOT / "gpu" / "vk" / "menu" / "hdr.cpp").read_text(encoding="utf-8")   # (the HDR rows' module, #1633)
-    m = re.search(r'const char\* tx_hdr\(int v\) \{ return v == 1 \? "([^"]*)" : v == 2 \? "([^"]*)" : "([^"]*)"; \}', hdr)
-    assert m and (m.group(3), m.group(1), m.group(2)) == share.HDR, "HDR's names differ from the menu's"
+    m = re.search(r'const char\* tx_hdr\(int v\) \{ return v \? "([^"]*)" : "([^"]*)"; \}', hdr)
+    assert m and (m.group(2), m.group(1), m.group(1)) == share.HDR, "HDR's names differ from the menu's"
     m = re.search(r"constexpr int kPercent\[\] = \{([^}]*)\}", rows)
     assert m and tuple(int(x) for x in m.group(1).split(",")) == share.PERCENT, "the Render resolution's shares differ"
     m = re.search(r"constexpr Out kOutputs\[\] = \{(.*?)\};", menu)
     assert m and tuple((int(a), int(b)) for a, b in re.findall(r"\{(\d+), (\d+)\}", m.group(1))) == share.OUTPUTS
     # the row, on the Debug tab under the Developer heading (the tab lists only the rows after it), saving on Enter before the
     # catch-all that opens the Controls page, and drawn by the tab's own layout
-    assert re.search(r'\{TAB_DEBUG, "Save my pipeline list", nullptr,', menu), "the menu has no Save my pipeline list row on the Debug tab"
-    at_row, at_head = menu.find('"Save my pipeline list", nullptr'), menu.find('{TAB_DEBUG, "Developer", nullptr')
-    assert 0 < at_head < at_row, "the row is not under the Debug tab's Developer heading"
+    module = (ROOT / "gpu" / "vk" / "menu" / "pipeline_list.cpp").read_text(encoding="utf-8")
+    assert 'menu::tab("debug")' in module and '.section("developer")' in module and \
+        '.label = "Save my pipeline list"' in module and 'menu::first()' in module, \
+        "the menu has no Save my pipeline list row at the start of Debug > Developer"
     debug = menu[menu.find("void draw_debug_rows("):]
     debug = debug[:debug.index("\n}\n")]
     # (#1633: a module's button: its cell's texts size it, its text draws it; the row, gpu/vk/menu/pipeline_list.cpp's)
@@ -358,7 +360,7 @@ def check_sources():
     assert dl.count('"your home folder"') == 2, "the home folder is named on screen (the user's name)"
     assert 'L"WINDIR"' in menu, "explorer.exe is taken from the search path"
     assert "r.setting->hint(0, k)" in menu[menu.find("float measure_help("):][:1400] and \
-        "return variant == 0 ? kShareSaidLongest : nullptr;" in menu, "the help box has no room kept for the line after a save"
+        "return variant == 0 ? kShareSaidLongest : nullptr;" in module, "the help box has no room kept for the line after a save"
     assert "share_finish();" in menu[menu.find("void menu_tick() {"):][:400], "menu_tick never collects the worker's answer"
     spawn = menu[menu.find("bool share_spawn("):]
     spawn = spawn[:spawn.index("\n}\n")]

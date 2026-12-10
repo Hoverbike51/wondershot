@@ -90,7 +90,7 @@ class Linux(OnSystem):
         self.assertEqual(packs.object_store(), old["stores/objects"])
         self.assertEqual(db.own_dir(), os.path.join(db.ROOT, "build-linux"))
         self.assertEqual(db.renderer_name(), "longshot_vk.so")
-        self.assertEqual(db.game_roots(), [os.path.expanduser("~/Games")])
+        self.assertEqual(db.game_roots(), [os.path.join(os.path.expanduser("~"), "Games")])
 
     def test_tools_lock_linux_lines(self):
         self.assertEqual(db.system(), "linux-x64")

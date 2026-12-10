@@ -83,7 +83,7 @@ int restart_slot[kRows] = {0, 1, 2};
 int mods_slot = -1;   // (the Mods tab's slot, which restart_values fills after the rows': no mods here)
 bool can_mods() { return false; }
 uint32_t hos_pad_raw();
-struct { uint32_t (*pad_raw)(); uint64_t (*mods_changed)(); } host_value{hos_pad_raw, nullptr}, *host = &host_value;
+struct { uint32_t version; uint64_t (*wonder_wide_size)(); uint32_t (*pad_raw)(); uint64_t (*mods_changed)(); } host_value{0, nullptr, hos_pad_raw, nullptr}, *host = &host_value;
 namespace mr = menu_restart;
 struct RestartState : mr::State {
     int noted = 0;
@@ -98,6 +98,8 @@ bool screen_size(uint32_t* w, uint32_t* h) {
 bool host_screen_size(uint32_t* w, uint32_t* h) { return screen_size(w, h); }
 std::vector<display_modes::Size> screen_modes() { return {{1920, 1080}, {1024, 576}}; }
 void logf(const char*, ...) {}
+#include "gpu/vk/compat/longshot_env.h"
+bool row_needs_restart(const Row& r) { return r.restart; } // No button-prompt row is exercised.
 static int saves = 0;
 void save() { saves++; }
 static const int* released = nullptr;   // (main's env_release: the row the player set is theirs, over HOS_OUTPUT_RES)
@@ -177,7 +179,7 @@ void tap(int button, int count = 1) {
     }
 }
 // The host's raw pad callback and the menu's edge/repeat path, not a latched game-button word.
-uint32_t pad_raw_now = 0;
+uint32_t pad_raw_menu = 0;
 @@PAD_RAW@@
 void routed_tick() {
     const bool mine = true;
@@ -196,10 +198,10 @@ void test_toggle_text_isolation() {
     open_now = false;
     HoldToggle toggle{};
     const uint64_t game_r = 1u << 7;   // logical Switch R, distinct from its physical shoulder position
-    pad_raw_now = 1u << HOS_PAD_RSHOULDER;
+    pad_raw_menu = 1u << HOS_PAD_RSHOULDER;
     CHECK(hold_toggle_apply(&toggle, game_r, game_r, 0) == game_r);
     routed_tick();
-    pad_raw_now = 0;
+    pad_raw_menu = 0;
     CHECK(hold_toggle_apply(&toggle, 0, game_r, 0) == game_r);
     routed_tick();
     open_now = true;
@@ -208,21 +210,21 @@ void test_toggle_text_isolation() {
     CHECK(toggle.latched == game_r && is(output_field, "1920x800", 8) && !saves);
     CHECK(hold_toggle_apply(&toggle, 0, game_r, open_now.load()) == 0);
     CHECK(!toggle.latched);
-    pad_raw_now = 1u << HOS_PAD_RSHOULDER;
+    pad_raw_menu = 1u << HOS_PAD_RSHOULDER;
     CHECK(hold_toggle_apply(&toggle, game_r, game_r, open_now.load()) == 0);
     routed_tick();   // a fresh physical shoulder still inserts in the editor while gameplay is blocked
     CHECK(is(output_field, "1920x8000", 8) && !saves);
     routed_tick();   // held shoulder is not another insertion
     CHECK(is(output_field, "1920x8000", 8));
-    pad_raw_now = 0;
+    pad_raw_menu = 0;
     routed_tick();
-    pad_raw_now = 1u << HOS_PAD_UP;
+    pad_raw_menu = 1u << HOS_PAD_UP;
     routed_tick();
     CHECK(is(output_field, "1920x8001", 8));
     now += 350000000LL;
     routed_tick();   // actual menu repeat still cycles characters, never a gameplay latch
     CHECK(is(output_field, "1920x8002", 8));
-    pad_raw_now = 0;
+    pad_raw_menu = 0;
     routed_tick();
     held_key = VK_LEFT;
     CHECK(!key(VK_LEFT));   // the real game's key reader rejects the editor's key
@@ -233,12 +235,12 @@ void test_toggle_text_isolation() {
     edit_end(false);
     // The confirm and shoulder already held when focus begins must not commit or type into the field.
     for (const int button : {pad_confirm, int(HOS_PAD_RSHOULDER), int(HOS_PAD_LSHOULDER)}) {
-        pad_raw_now = 1u << button;
+        pad_raw_menu = 1u << button;
         routed_tick();
         edit_start(output_field, output_field_apply);
         routed_tick();
         CHECK(editing && is(output_field, "1920x800", 8) && !saves);
-        pad_raw_now = 0;
+        pad_raw_menu = 0;
         routed_tick();
         edit_end(false);
     }
@@ -334,16 +336,17 @@ void test_full_width() {
 void test_monitor_shape() {
     for (const auto screen : {display_modes::Size{2560, 1080}, display_modes::Size{5120, 1440}}) {
         screen_w = screen.w, screen_h = screen.h;
-        startup("2048x1152", 1);
+        const std::string wide = std::to_string(screen.w) + "x" + std::to_string(screen.h);
+        startup(wide.c_str(), 1);
         const std::string shape = aspect_shape(opts.ultrawide);
         CHECK(shape == (screen.w == 2560 ? "21:9" : "32:9"));
-        CHECK(apply("2048x1152") == nullptr && aspect_shape(opts.ultrawide) == shape && aspect_follows_host(opts.ultrawide));
+        CHECK(apply(wide.c_str()) == nullptr && aspect_shape(opts.ultrawide) == shape);
         CHECK(!restart_changed(rows[0]) && !restart_changed(rows[1]));
-        startup("2048x1152", 0);
+        // Choosing a 16:9 resolution now also selects its aspect, not the monitor's.
         CHECK(apply("2048x1152") == nullptr && aspect_shape(opts.ultrawide) == "16:9");
     }
     screen_w = 1920, screen_h = 1080;
-    std::puts("PASS: test_monitor_shape: 21:9 and 32:9 keep the monitor's shape for typed 2048x1152");
+    std::puts("PASS: test_monitor_shape: typing a mode selects its aspect, on 21:9 and 32:9 monitors");
 }
 void test_audio_restart_with_custom_size() {
     opts.audio_output = 1;
@@ -393,7 +396,7 @@ void test_native_preview_restart_state() {
     answer_native_preview(true);
     CHECK(opts.output_res == output_started && output_at(opts.output_res).w == 1024);
     CHECK(saves == 1 && !page && !output_preview_countdown && !output_preview_target.w);
-    CHECK(rows[1].hi >= opts.output_res && is(output_field, "1024x576", 8));
+    CHECK(rows[1].hi >= opts.output_res && is(output_field, "", 0));
     CHECK(restart_state.start[1] == (1024 << 16 | 576) && !restart_changed(rows[1]));
     int now[mr::kMax] = {};
     restart_values(now);
@@ -422,7 +425,7 @@ void test_rebuild_after_keep() {
     CHECK(saves == 1 && !restart_changed(rows[1]));
     menu_output_rebuilt(1280, 720);
     CHECK(saves == 1 && output_at(opts.output_res).w == 1024);
-    CHECK(output_at(output_started).w == 1280 && is(output_field, "1024x576", 8));
+    CHECK(output_at(output_started).w == 1280 && is(output_field, "", 0));
     CHECK(restart_changed(rows[1]) && restart_ask());
 }
 void test_unavailable_preview_restart() {
@@ -444,15 +447,15 @@ void test_unavailable_preview_restart() {
     preview_tick();
     restart_values(now);
     CHECK(!restart_state.pending(now) && !saves && !output_preview_target.w);
-    // Both sizes are absent from the offered list; fallback must preserve the running custom choice.
+    // Fallback to an offered size must preserve the original custom size for this session.
     startup("2400x1600", 1);
     CHECK(output_started == custom_index());
     output_preview_target = {1024, 576};
     output_preview_from_field = true;
     unavailable_native_preview();
-    CHECK(output_at(opts.output_res).w == 1024 && custom_output.h == 576);
+    CHECK(output_at(opts.output_res).w == 1024 && !custom_output.w);
     CHECK(output_at(output_started).w == 2400 && output_at(output_started).h == 1600);
-    const int back = output_for_aspect(aspect_started);
+    const int back = output_choice_of(2400, 1600);
     CHECK(output_at(back).w == 2400 && output_at(back).h == 1600);
     startup("1280x720");
     CHECK(!apply("1536x864"));
@@ -531,15 +534,15 @@ int main() {
     startup("0");
     CHECK(custom_index() != 6);   // (the display's common sizes, not the former fixed six choices)
     opts.preset = 3;
-    CHECK(apply("3440x1440") == nullptr);
-    CHECK(opts.output_res == custom_index() && custom_output.w == 3440 && custom_output.h == 1440 && saves == 1);
+    CHECK(apply("3448x1440") == nullptr);
+    CHECK(opts.output_res == custom_index() && custom_output.w == 3448 && custom_output.h == 1440 && saves == 1);
     CHECK(aspect_shape(opts.ultrawide) == "21:9" && rows[0].hi == aspect_last() && rows[1].hi == last_choice());
     CHECK(menu_refresh && restart_changed(rows[0]) && restart_changed(rows[1]));
     // (the size typed is the player's from now on, also over HOS_OUTPUT_RES; the Quality preset stays: the Output
     // resolution is a row no preset sets, preset_exempt, as tests/test_preset_exempt.py has it)
-    CHECK(!strcmp(output_field.text, "3440x1440") && opts.preset == 3 && restart_state.noted == 1 && released == &opts.output_res);
+    CHECK(!strcmp(output_field.text, "3448x1440") && opts.preset == 3 && restart_state.noted == 1 && released == &opts.output_res);
     opts.preset = 4;
-    CHECK(apply("3440x1440") == nullptr && opts.preset == 4);
+    CHECK(apply("3448x1440") == nullptr && opts.preset == 4);
     CHECK(apply("1366X768") == nullptr && custom_output.w == 1360 && custom_output.h == 768);   // (sides to a multiple of 8)
     CHECK(!strcmp(output_field.text, "1360x768") && opts.preset == 4);
     CHECK(apply("1920x1080") == nullptr);   // (a size the row offers: chosen there, none of the player's own)
@@ -551,14 +554,14 @@ int main() {
     for (const char* bad : {"3440x", "x1440", "3440", "123456x1", "34x40x10", "3440xx1440"})   // (not width x height)
         CHECK(apply(bad) && strstr(apply(bad), "Type the width") && opts.output_res == fixed);
     CHECK(saves == saved);   // (refused: nothing saved)
-    CHECK(apply("5120x2160") == nullptr && opts.output_res == custom_index());
+    CHECK(apply("5136x2160") == nullptr && opts.output_res == custom_index());
     CHECK(apply("") == nullptr && opts.output_res == 0 && custom_output.w == 0);   // (emptied: none, the game's own size)
     opts.output_res = fixed;
     CHECK(apply("") == nullptr && opts.output_res == fixed);   // (emptied with an offered size: that one stays)
     // (the file's size of the player's own shows in the field at the start)
-    CHECK(parse_output("2560x1080") == custom_index() && custom_index() == last_choice());
+    CHECK(parse_output("2568x1080") == custom_index() && custom_index() == last_choice());
     output_field_show();
-    CHECK(!strcmp(output_field.text, "2560x1080") && output_field.caret == 9);
+    CHECK(!strcmp(output_field.text, "2568x1080") && output_field.caret == 9);
     // (sizes discovered after start are ordinary choices too, including the rounded dimensions)
     startup("0");
     output_extras.push_back({1600, 896});
@@ -574,24 +577,19 @@ int main() {
     CHECK(apply("2048x1152") == nullptr && !restart_changed(rows[0]) && !restart_changed(rows[1]));
     // (replacing the run's original custom size preserves it once, so returning to its shape still restores it)
     startup("2400x1600", 1);
-    CHECK(apply("3440x1440") == nullptr && output_extras.size() == 1 && output_started > custom_index());
+    CHECK(apply("3448x1440") == nullptr && output_extras.size() == 1 && output_started > custom_index());
     CHECK(apply("2560x1080") == nullptr && output_extras.size() == 1);
-    const int back = output_for_aspect(aspect_started);
+    const int back = output_choice_of(2400, 1600);
     CHECK(output_at(back).w == 2400 && output_at(back).h == 1600);
     opts.output_res = back, opts.ultrawide = aspect_started;
     CHECK(!restart_changed(rows[0]) && !restart_changed(rows[1]));
     CHECK(apply("2400x1600") == nullptr && opts.output_res == output_started && !custom_output.w);
     CHECK(!restart_changed(rows[0]) && !restart_changed(rows[1]));
-    // (an unknown Monitor's shape is a distinct value, even when a custom shape changes its index)
+    // Detecting no monitor does not prevent selecting Window or entering an explicit size.
     screen_w = screen_h = 0;
-    startup("0", 1);
-    CHECK(apply("2400x1600") == nullptr && aspect_started == aspect_monitor_value());
-    opts.output_res = output_started, opts.ultrawide = aspect_started;
-    int now[mr::kMax] = {};
-    restart_values(now);
-    restart_state.choose_later(now);
-    CHECK(apply("") == nullptr && opts.ultrawide == aspect_monitor_value() && aspect_started == aspect_monitor_value());
-    CHECK(!restart_changed(rows[0]) && !restart_changed(rows[1]) && restart_state.later);
+    startup("0", HOS_WONDER_WINDOW_ASPECT);
+    CHECK(aspect_started == aspect_window_value());
+    CHECK(apply("2400x1600") == nullptr && output_at(opts.output_res).w == 2400 && output_at(opts.output_res).h == 1600);
     std::puts("PASS: typing, the caret's keys, the limits, ASCII alone, Enter and Esc; Custom output size sets the Output resolution");
 }
 '''
@@ -816,7 +814,7 @@ def main():
     need(ui, r"pr.g == kAddChar && \*l == 'L'.*?pr.g == kRemoveChar && \*l == 'R'",
          "text field: Add and Remove do not show right and left shoulders")
     need(menu, r'\{TAB_GRAPHICS, "Custom output size", nullptr,', "vk_menu.cpp: no Custom output size row")
-    need(menu, r'const FieldRow field_rows\[\] = \{\{"Custom output size", &output_field, output_field_apply\}\};',
+    need(block(menu, "const FieldRow field_rows[] = {"), r'\{"Custom output size", &output_field, output_field_apply\}',
          "vk_menu.cpp: Custom output size is not a text field")
     need(hid, r"static int key\(int vk\) \{ return !rx_option\(1, 0\) &&",
          "nn_hid.c: the game's keys are not held back while the menu (and so a field) has the keyboard")

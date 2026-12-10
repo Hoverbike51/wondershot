@@ -49,6 +49,7 @@ struct VkSurfaceFormatKHR { VkFormat format; VkColorSpaceKHR colorSpace; };
 /* ENUM */
 struct Device { bool swapchain_colorspace = true, hdr = false; HdrSdrWhy hdr_sdr_why = hdr_sdr_none; } dev;
 struct Options { int hdr = 1, hdr_white = 200, hdr_peak = 1000; } opts;
+bool menu_hdr_running() { return opts.hdr != 0; } // Each HDR choice below stands for a fresh startup.
 int windows_says = -1;   // (system_hdr_on's answer: 1 on, 0 off, -1 not known)
 const char* windows_display = "Screen A";   // (and the display it names)
 int system_hdr_on(std::string* display) {
@@ -225,7 +226,7 @@ def main():
         raise SystemExit("FAIL: create_swapchain does not ask Windows whether HDR is on when no HDR10 surface is listed")
     # (the row is the HDR module's, gpu/vk/menu/hdr.cpp (#1633): its hint is hn_hdr, which vk_menu.cpp gives it)
     hdr = (ROOT / "gpu" / "vk" / "menu" / "hdr.cpp").read_text(encoding="utf-8")
-    if not re.search(r'\.key = "hdr",\s*\.label = "HDR",.*?\.value = &opts\.hdr,.*?\.hint = hdr_sdr_hint\}\)', hdr, re.S) or \
+    if not re.search(r'\.key = "hdr",\s*\.label = "HDR",.*?\.value = &opts\.hdr,.*?\.hint = hdr_sdr_hint,', hdr, re.S) or \
             "const char* hdr_sdr_hint(int v, int variant) { return hn_hdr(v, variant); }" not in menu:
         raise SystemExit("FAIL: the HDR row does not show hn_hdr's line (why it stays SDR)")
     hint = block(menu, "const char* hn_hdr(int v, int variant) {")

@@ -72,7 +72,7 @@ def fixture(source):
         "const char* tx_gpu", "const char* tx_mic")]
     unchanged = " && ".join("opts.%s == before.%s" % (member, member) for member in re.findall(r"\bint (\w+)\s*=", options))
     auto_checks = "\n".join('        CHECK(pc.find("%s: ") != std::string::npos, "Auto-controlled %s missing");' %
-                            (names[member], member) for member in auto_members)
+                            (names[member], member) for member in auto_members if member != "shadow_res")
     return r'''#ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
 #endif
@@ -86,6 +86,7 @@ def fixture(source):
 #include <vector>
 #include "host/hos_wide_size.h"
 #include "gpu/vk/display_modes.h"
+#include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/upscaler_rows.h"
 namespace mkwvk::menu { struct Setting; }   // (Row.setting: a module's row, #1633)
 using namespace mkwvk;
@@ -109,7 +110,7 @@ uint64_t vram; // the card's video memory, as device_vram_bytes gives it (0: not
 uint64_t device_vram_bytes() { return vram; }
 std::vector<std::string> gpu_device_names{"Authored GPU"};
 int mic_calls;
-struct Host { const char* (*mic_name)(int); };
+struct Host { const char* (*mic_name)(int); int version = 0; uint64_t (*wonder_wide_size)() = nullptr; };
 const char* mic_name(int) { ++mic_calls; return "PRIVATE_MICROPHONE_NAME"; }
 Host host_storage{mic_name}; Host* host = &host_storage;
 bool mic_missing = false; int mic_listed = 1; std::string mic_want;
@@ -135,7 +136,7 @@ int main(int argc, char** argv) {
     if (argc != 2) return 2;
     case_name = argv[1];
     const std::string which = case_name;
-    if (which == "output-context" || which == "aspect-changed-wide") screen_w = 3440, screen_h = 1440;
+    if (which == "output-context" || which == "aspect-changed-wide" || which == "aspect-changed") screen_w = 3440, screen_h = 1440;
     if (which == "reordered-shapes") screen_w = 1280, screen_h = 1024;
     opts = Options{};
     outputs_sync(); // the real startup conversion, not a guessed display-list index
@@ -146,11 +147,15 @@ int main(int argc, char** argv) {
     if (which == "aspect-default" || which == "reordered-shapes") {
         at_default = {"Aspect ratio: "}; // the monitor's shape, as outputs_sync made it
     } else if (which == "aspect-changed" || which == "aspect-changed-wide") {
-        const std::string monitors = tx_ultrawide(opts.ultrawide);
-        opts.ultrawide = aspect_index("16:9");
+        const std::string defaults = tx_ultrawide(opts.ultrawide);
+        // Wonder's default output is fixed 16:9 even on an ultrawide monitor.
+        opts.output_res = parse_output(which == "aspect-changed-wide" ? "3440x1440" : "2560x1080");
+        outputs_sync();
         const std::string now = tx_ultrawide(opts.ultrawide);
-        CHECK(now != monitors, "the authored screen's shape is 16:9");
-        known = {"Aspect ratio: " + now + " (default: " + monitors + ")"};
+        CHECK(now != defaults, "selecting an ultrawide output must move off the fixed default");
+        known = {"Aspect ratio: " + now + " (default: " + defaults + ")"};
+        opts.shadow_res = 2;
+        known.push_back("Shadow resolution: 2 (default: 0)");
     } else if (which == "custom-never-auto" || which == "custom-after-auto") {
         // Custom, the rows a preset sets moved: their built-in defaults hold until Auto (this PC) has chosen for the file
         ''' + custom_set + r'''
@@ -223,6 +228,9 @@ int main(int argc, char** argv) {
     }
     if (which == "auto-profile") {
         CHECK(changed.empty(), "Auto-controlled settings counted as fixed-default changes");
+        // Auto resets the saved shadow selection to its stable default; unlike
+        // output resolution, this zero sentinel is not a per-PC row change.
+        CHECK(pc.find("Shadow resolution: ") == std::string::npos, "Auto shadow sentinel listed as a change");
 ''' + auto_checks + r'''
     }
     if (which == "stable-sentinels") {

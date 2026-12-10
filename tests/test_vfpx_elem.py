@@ -66,7 +66,7 @@ def lifted_cases(a64emit, a64_lift, used):
 def generate(cxx, tmp, flags):
     dll = os.path.join(tmp, "a64emit.dll" if os.name == "nt" else "liba64emit.so")
     fs.build([cxx, "-std=c++20", "-O0", "-shared", "-Wno-everything", "-o", dll, os.path.join(fs.KIT, "lift", "a64emit.cpp")]
-             + flags + ([] if os.name == "nt" else ["-fPIC"]), "a64emit")
+             + flags + fs.a64emit_link_flags(cxx), "a64emit")
     import build_emit
     build_emit.build = lambda force=False: dll
     import a64_lift

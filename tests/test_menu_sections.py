@@ -16,22 +16,19 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from menu_model_fixture import built_menu, module_rows  # noqa: E402
+from menu_model_fixture import built_menu, module_rows, tab_spec  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "g++"]
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = {"TAB_GRAPHICS": "graphics", "TAB_AUDIO": "audio", "TAB_GAMEPLAY": "gameplay", "TAB_CONTROLS": "controls",
-         "TAB_NFC": "nfc", "TAB_MODS": "mods", "TAB_DEBUG": "debug", "TAB_MOTION": "motion", "TAB_FPS_DEV": "fps_details", "TAB_PAGE": "controls_page"}
-
 GRAPHICS = [
-    ("Resolution and upscaling", ["Aspect ratio", "Output resolution", "Profile", "Upscaler", "DLSS model", "Render resolution", "Sharpness"]),
-    ("High FPS and latency", ["Frame generation", "Frame generation by", "Game frame rate cap",
+    ("Resolution and upscaling", ["Aspect ratio", "Output resolution", "Profile", "Sharpness"]),
+    ("High FPS and latency", ["Game frame rate cap",
                                       "NVIDIA Reflex", "AMD Anti-Lag 2"]),
-    ("Screen", ["Fullscreen", "Fullscreen monitor", "V-Sync", "Window scaling filter", "CRT filter", "CRT lines", "Ultrawide menus"]),
-    ("HDR", ["HDR", "HDR paper white", "HDR peak brightness", "HDR contrast", "HDR tone mapper"]),
+    ("Screen", ["Fullscreen", "Fullscreen monitor", "V-Sync", "Window scaling filter", "CRT filter", "CRT lines"]),
+    ("HDR", ["HDR", "HDR paper white", "HDR peak brightness", "Highlights", "Highlight start", "SDR EOTF", "Exposure", "Contrast", "Shadows", "Saturation", "Highlight saturation"]),
     ("Accessibility", ["Colour vision correction"]),
-    ("Detail", ["Anisotropic filtering", "Shadow resolution"]),
+    ("Detail", ["Anisotropic filtering"]),
     ("GPU and memory", ["GPU device", "Low-end mode"]),
 ]
 
@@ -55,7 +52,8 @@ def main():
     pages, diags = built_menu(args.cxx)
     if diags:
         raise SystemExit("FAIL: the menu as built has diagnostics: %s" % diags)
-    rows = [(tab, it.label, it.value, it.heading, it.shown) for tab, page in PAGES.items() for it in pages.get(page, [])]
+    tabs, page_ids, _ = tab_spec(menu)
+    rows = [(tab, it.label, it.value, it.heading, it.shown) for tab, page in zip(tabs, page_ids) for it in pages.get(page, [])]
     if len(rows) < 40:
         raise SystemExit("FAIL: the menu's rows were not found (%d rows read)" % len(rows))
 
@@ -64,7 +62,7 @@ def main():
     # (#1633: a module's row with a shown() in its source: one asking the renderer is a MENU_HOOK, absent from the layout-only
     # build the rows above come from: the Upscaler's, Reflex's)
     module_shown = {row["label"].strip('"') for row in module_rows() if "shown" in row and "label" in row}
-    if ("&opts.dlss" not in hidable and "Upscaler" not in module_shown) or not (module_shown or any(shown for *_, shown in rows)):
+    if "HDR paper white" not in module_shown or not any(shown for *_, shown in rows):
         raise SystemExit("FAIL: row_shown, or a module's shown(), no longer reads as expected (the Upscaler, HDR's levels)")
 
     tabs = {}

@@ -12,6 +12,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import menu_model_prelude, menu_text, module_rows, unbroken  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -60,6 +64,17 @@ FIXTURE = r'''
 #include <mutex>
 #include <string>
 #include <vector>
+#include "gpu_choice.h"
+#include "monitor_choice.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 /* OPTIONS */
@@ -68,10 +83,18 @@ Options opts;
 /* ROW */
 /* AUTO_PRESET */
 std::atomic<bool> present_native_pq{false};
-/* HINT_HELPERS */
+bool crt_native_pq() { return present_native_pq.load(); }
+#define MODULE_HINTS(fn, lo, ...) \
+    const char* fn(int v, int variant) { \
+        static const char* const values[] = {__VA_ARGS__}; \
+        return menu_text::hint_in(values, (int)std::size(values), lo, v, variant); \
+    }
+namespace menu_text { /* HINT_HELPERS */ }
 /* CRT_LABELS */
 /* CRT_HINTS */
 Row rows[] = {/* CRT_FILTER_ROW */, /* CRT_LINES_ROW */};
+const menu::Setting settings[] = {{.key = /* CRT_FILTER_KEY */}, {.key = /* CRT_LINES_KEY */}};
+void assign_settings() { rows[0].setting = &settings[0]; rows[1].setting = &settings[1]; }
 constexpr int kRows = sizeof rows / sizeof rows[0];
 
 // Output enumeration stands in for the monitor, not for any CRT operation.
@@ -81,6 +104,13 @@ const std::vector<Out>& outputs() {
     return modes;
 }
 Out output_at(int v) { return outputs().at((size_t)v); }
+Out output_preview_target{};
+Out picture_for(int v) { return output_at(v); }
+bool request_native_preview(Out, bool = false) { CHECK(false); return false; }
+bool module_locked(const int*) { return false; }
+void sync_transition_autosave() { CHECK(false); }
+bool debug_warning, menu_refresh;
+int debug_warning_choice;
 int custom_index() { return (int)outputs().size(); }
 int parse_output(const char*) { CHECK(false); return 0; }
 int step_output_choice(int, int) { CHECK(false); return 0; }
@@ -90,6 +120,12 @@ int output_for_aspect(int) { CHECK(false); return 0; }
 bool framegen_by_dlss_offered() { return true; }
 int dlss_fg_most() { return 0; }
 int framegen_capped(int framegen, int) { return framegen; }
+int aspect_window_value() { return -1; }
+constexpr int HOS_WONDER_WINDOW_ASPECT = 2;
+bool yoshi_key(const char*) { return false; }
+bool yoshi_transient(const int*) { return false; }
+void yoshi_save(FILE*) {}
+bool yoshi_load_line(const char*, const char*) { return false; }
 bool aspect_follows_host(int) { return false; }
 int aspect_started = 0, ultrawide_read = 1;
 void logf(const char*, ...) {}
@@ -102,26 +138,44 @@ const char* dlss_preset_env() { return nullptr; }
 bool framegen_by_fixed() { return false; }   // (vk_menu.cpp: Frame generation by with nothing to choose)
 /* ROW_FIXED */
 /* STOPS */
-/* BUDGETS */
-/* SYNC_BUDGETS */
 /* AUTO_STATE */
 /* ENV_HELPERS */
-void apply_auto(bool keep_own);
+void apply_auto();
 /* APPLY_PRESET */
 /* APPLY_AUTO */
 
 std::string ini_file;
 std::string ini_path() { return ini_file; }
 std::string mic_want;
+std::recursive_mutex options_save_mu;
+int output_pick, monitor_pick;
+std::string output_want, output_saved_name, monitor_want, monitor_saved_name;
+std::vector<mkwvk::gpu_choice::Card> gpu_device_cards;
+std::string gpu_saved_card;
+bool gpu_card_missing;
+namespace gpu_choice = mkwvk::gpu_choice;
+namespace monitor_choice = mkwvk::monitor_choice;
+std::string output_id_key(const char* text) { return text; }
+std::string output_name_key(const char* text) { return text; }
+void refresh_outputs() {}
+bool can_outputs() { return false; }
+bool output_forced() { return false; }
+void refresh_monitors() {}
+bool can_monitors() { return false; }
+bool can_mods() { return false; }
+int mods_slot = -1;
 std::string mic_key(const char* name) { return name; }
 void refresh_mics() {}
 void mic_tell_host() {}
 namespace i18n { int game_lang_index() { return 0; } }   // no external language.txt in this fixture
 /* RUMBLE_STEP */
-constexpr int HOS_KEY_N = 1, HOS_SW_N = 1, HOS_SW_PLUS = 10, HOS_SW_MINUS = 11, HOS_BIND_PAD = 0, HOS_BIND_KEY = 1, HOS_BIND_SPRINT_AUTO = 2;
+constexpr int HOS_KEY_N = 1, HOS_SW_N = 1, HOS_SW_PLUS = 10, HOS_SW_MINUS = 11, HOS_BIND_PAD = 0, HOS_BIND_KEY = 1, HOS_BIND_SPRINT_AUTO = 2, HOS_BIND_PAD_P2 = 8;
 constexpr int HOS_KEY_OC_NOTE_L = 1, HOS_KEY_OC_NOTE_X = 1, HOS_KEY_TOGGLE_HUD = 1, HOS_KEY_SPRINT = 1, HOS_BIND_SPRINT_TOGGLE = 5;
 const char* const bind_names[HOS_KEY_N] = {"a"};
-struct Host { int (*binding)(int, int, int); float (*aspect_ratio)(); int version; void (*bind)(int, int, int, int); };
+struct Host { int (*binding)(int, int, int); int (*pad_wanted)(int, char*, size_t); float (*aspect_ratio)(); int version; void (*bind)(int, int, int, int);
+              void (*audio_output_select)(const char*);
+              void (*monitor_select)(const char*);
+              uint64_t (*mods_changed)(); };
 Host host_value{}, *host = &host_value;
 bool can_bind() { return false; }
 /* INI_KEY */
@@ -133,11 +187,10 @@ bool can_bind() { return false; }
 bool load_options() {
     opts = Options{};
     mic_want.clear();
-    bool has_options = false, has_output = false, has_vram_budget = false, has_memory_budget = false;
+    bool has_options = false, has_output = false;
+    [[maybe_unused]] bool has_low_end_mode = false, old_weak_laptop_mip_trim = false;
 /* LOAD_OPTIONS */
     (void)has_output;
-    (void)has_vram_budget;
-    (void)has_memory_budget;
     return has_options;
 }
 
@@ -145,7 +198,9 @@ namespace mr = mkwvk::menu_restart;
 mr::State restart_state;
 int restart_slot[kRows];
 const char* restart_names[mr::kMax];
+bool prompts_are_live() { return false; } // CRT rows don't use the button prompts restart path.
 /* ROW_RESTART_VALUE */
+/* ROW_NEEDS_RESTART */
 /* RESTART_INIT */
 /* RESTART_VALUES */
 /* RESTART_PENDING */
@@ -216,7 +271,7 @@ void test_rows_and_labels() {
     CHECK(std::strstr(rows[1].help, "half the destination height") && std::strstr(rows[1].help, "moire"));
     CHECK(std::strstr(rows[0].hint(1, 0), "not a calibrated Sony model"));
     restart_init();
-    CHECK(restart_state.n == 0 && restart_pending() == 0);
+    CHECK(restart_slot[0] < 0 && restart_slot[1] < 0 && restart_pending() == 0);
     std::puts("PASS: CRT rows default to Off/240, use ordinary keys, stay live and have bounded labels");
 }
 void test_hdr_hints() {
@@ -297,7 +352,7 @@ void test_presets_and_live_changes() {
                 apply_preset(kAutoPreset);   // The production Auto path, not a no-op stand-in.
                 CHECK(opts.preset == kAutoPreset && opts.crt_filter == filter && opts.crt_lines == lines);
                 CHECK(opts.output_res == 1);
-                apply_auto(true);           // Choosing again after the hardware changes also preserves CRT.
+                apply_auto();           // Choosing again after the hardware changes also preserves CRT.
                 CHECK(opts.crt_filter == filter && opts.crt_lines == lines);
                 CHECK(opts.output_res == 1);
             }
@@ -323,6 +378,7 @@ void test_presets_and_live_changes() {
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     ini_file = argv[1];   // Always inside the driver's new temporary directory.
+    assign_settings();
     test_rows_and_labels();
     test_hdr_hints();
     test_persistence();
@@ -332,46 +388,47 @@ int main(int argc, char** argv) {
 
 
 def fixture(source):
-    menu = (source / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8")
+    menu = menu_text(source)
+    module = (source / "gpu/vk/menu/crt.cpp").read_text(encoding="utf-8")
+    preset = (source / "gpu/vk/menu/preset.cpp").read_text(encoding="utf-8")
     header = (source / "gpu/vk/vk_menu.h").read_text(encoding="utf-8")
-    table = block(menu, menu.index("Row rows[] = {"))
     rows = {}
+    keys = {}
     for name in ("CRT filter", "CRT lines"):
-        match = re.search(r'\{TAB_GRAPHICS, "' + name + r'",', table)
+        match = re.search(r'\{TAB_GRAPHICS, "' + name + r'",', menu)
         if not match:
             raise SystemExit("FAIL: missing production " + name + " row")
-        rows[name] = block(table, match.start())
-    names = re.findall(r'\{TAB_GRAPHICS,\s*"([^"]+)"', table)
-    window = names.index("Window scaling filter")
-    if names[window + 1:window + 3] != ["CRT filter", "CRT lines"]:
-        raise SystemExit("FAIL: CRT filter and CRT lines must immediately follow Window scaling filter")
+        rows[name] = block(menu, match.start())
+        keys[name] = next(r["key"] for r in module_rows(source) if r.get("label") == f'"{name}"')
     init = definition(menu, "void menu_init")
     load_at = init.index('    if (FILE* f = fopen(ini_path().c_str(), "r")) {')
-    lines_hint = menu.index("MENU_HINTS(hn_crt_lines,")
+    lines_hint = module.index("MODULE_HINTS(hn_crt_lines,")
     replacements = {
         "/* OPTIONS */": declaration(header, r"struct Options \{.*?\n\};", "Options"),
         "/* TABS */": declaration(menu, r"enum MenuTab \{.*?\n\};", "MenuTab"),
         "/* ROW */": declaration(menu, r"struct Row \{.*?\n\};", "Row"),
         "/* AUTO_PRESET */": declaration(header, r"constexpr int kAutoPreset = \d+;", "kAutoPreset"),
-        "/* HINT_HELPERS */": menu[menu.index("const char* hint_in("):menu.index("const char* tx_framegen(")],
+
+        "/* HINT_HELPERS */": definition((source / "gpu/vk/menu_module.h").read_text(encoding="utf-8"), "const char* hint_in"),
         "/* CRT_LABELS */": definition(menu, "const char* tx_crt_filter") + "\n" + definition(menu, "const char* tx_crt_lines"),
-        "/* CRT_HINTS */": definition(menu, "const char* hn_crt_filter") + "\n" + menu[lines_hint:menu.index(")\n", lines_hint) + 2],
+        "/* CRT_HINTS */": definition(module, "const char* hn_crt_filter") + "\n" + module[lines_hint:module.index(")\n", lines_hint) + 2],
         "/* CRT_FILTER_ROW */": rows["CRT filter"],
+        "/* CRT_FILTER_KEY */": keys["CRT filter"],
+        "/* CRT_LINES_KEY */": keys["CRT lines"],
         "/* CRT_LINES_ROW */": rows["CRT lines"],
         "/* ROW_FIXED */": definition(menu, "bool row_fixed"),
         "/* STOPS */": definition(menu, "bool stops_at_ends"),
-        "/* BUDGETS */": menu[menu.index("constexpr int kVramBudgets ="):menu.index("const char* tx_vram_budget(")],
-        "/* SYNC_BUDGETS */": definition(menu, "void sync_preset_budgets"),
-        "/* AUTO_STATE */": menu[menu.index("::auto_settings::Choice auto_choice;"):menu.index("void apply_auto(bool keep_own);")],
-        "/* ENV_HELPERS */": menu[menu.index("struct EnvOverride {"):menu.index("std::string ini_path() {")],
-        "/* APPLY_PRESET */": definition(menu, "void apply_preset"),
-        "/* APPLY_AUTO */": definition(menu, "void apply_auto"),
+        "/* AUTO_STATE */": preset[preset.index("::auto_settings::Choice auto_choice;"):preset.index("void apply_preset(")],
+        "/* ENV_HELPERS */": unbroken(menu[menu.index("struct EnvOverride {"):menu.index("std::string ini_path() {")]),
+        "/* APPLY_PRESET */": definition(preset, "void apply_preset"),
+        "/* APPLY_AUTO */": definition(preset, "void apply_auto"),
         "/* RUMBLE_STEP */": definition(menu, "int rumble_step"),
         "/* INI_KEY */": definition(menu, "const char* ini_key"),
         "/* TOGGLE_HELPERS */": definition(menu, "bool has_toggle") + "\n" + definition(menu, "bool toggle_on") + "\n" + definition(menu, "void toggle_set"),
         "/* SAVE */": definition(menu, "void save"),
         "/* LOAD_OPTIONS */": init[load_at:init.index("    first_start = !has_options;", load_at)],
         "/* ROW_RESTART_VALUE */": definition(menu, "int row_restart_value"),
+        "/* ROW_NEEDS_RESTART */": definition(menu, "bool row_needs_restart"),
         "/* RESTART_INIT */": definition(menu, "void restart_init"),
         "/* RESTART_VALUES */": definition(menu, "void restart_values"),
         "/* RESTART_PENDING */": definition(menu, "unsigned restart_pending"),
@@ -380,7 +437,7 @@ def fixture(source):
     result = FIXTURE
     for marker, value in replacements.items():
         result = result.replace(marker, value)
-    return result
+    return menu_model_prelude(source) + result
 
 
 def main():

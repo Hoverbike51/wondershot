@@ -183,7 +183,7 @@ def source(tour, a):
     magic = re.search(r"(0x[0-9a-f]+)ULL,\s*/\* magic", pgo)
     if not magic or struct.pack("<Q", int(magic.group(1), 16)) != vkprofile.PGO_RAW_MAGIC or "ndata, 0, ncnt" not in pgo:
         fail("host/pgo_rt.c's raw profile header is not the one merge-profile checks")
-    if '"longshot_vk.dll"' not in text("host/rx_backend.c") or set(vkprofile.RENDERERS) != {"longshot_vk.so", "longshot_vk.dll"}:
+    if '"wonder_vk.dll"' not in text("host/rx_backend.c") or vkprofile.RENDERERS != ("wonder_vk.dll", "longshot_vk.so", "longshot_vk.dll"):
         fail("the renderer module the tour looks at is not the one the game loads (host/rx_backend.c)")
 
 
@@ -397,8 +397,9 @@ def cli(tour, a):
     # --vk-profile: off by default (the runs' commands and switches as above); on, each run is given the folder
     if r.vk_profile is not None or t.vk_profile is not None or vkprofile.PGO_ENV in tour.run_env(r):
         fail("--vk-profile is on by default")
-    t.vk_profile = "/prof"
-    if tour.run_command(t, "dungeons", "play-dungeons-1", None, None, True)[-2:] != ["--vk-profile", "/prof"]:
+    t.vk_profile = os.path.join("profiles", "child")
+    if tour.run_command(t, "dungeons", "play-dungeons-1", None, None, True)[-2:] != [
+            "--vk-profile", os.path.abspath(t.vk_profile)]:
         fail("the tour's run is not given --vk-profile")
     if p.parse_args(["run", "--game", "g", "--out", "o", "--vk-profile", "d"]).vk_profile != "d":
         fail("run --vk-profile")
@@ -577,24 +578,65 @@ class FakeGame:
             return r
 
 
+def serve_replies(fake, stream):
+    for raw in stream:
+        r = fake.answer(json.loads(raw))
+        stream.write(b'{"event":"present","sub":0,"frame":1,"fps":60,"state":"play"}\n')   # (an event first: skipped)
+        stream.write((json.dumps(r) + "\n").encode())
+
+
 def serve(fake, path):
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(path)
     srv.listen(2)
 
     def one(c):
-        f = c.makefile("rwb", buffering=0)
-        for raw in f:
-            r = fake.answer(json.loads(raw))
-            f.write(b'{"event":"present","sub":0,"frame":1,"fps":60,"state":"play"}\n')   # (an event first: skipped)
-            f.write((json.dumps(r) + "\n").encode())
+        with c, c.makefile("rwb", buffering=0) as f:
+            serve_replies(fake, f)
 
     def loop():
         while True:
-            c, _ = srv.accept()
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
             threading.Thread(target=one, args=(c,), daemon=True).start()
     threading.Thread(target=loop, daemon=True).start()
-    return srv
+    return srv.close
+
+
+def serve_pipe(fake, path):
+    """A one-client Windows named pipe used by the real Bridge."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+                                       wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID]
+    kernel.CreateNamedPipeW.restype = wintypes.HANDLE
+    kernel.ConnectNamedPipe.argtypes = [wintypes.HANDLE, wintypes.LPVOID]
+    kernel.ConnectNamedPipe.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateNamedPipeW(path, 3, 0, 1, 65536, 65536, 0, None)  # duplex byte stream
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def one():
+        owned = True
+        try:
+            if not kernel.ConnectNamedPipe(handle, None) and ctypes.get_last_error() != 535:  # client connected first
+                raise ctypes.WinError(ctypes.get_last_error())
+            fd = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+            owned = False  # the file descriptor now owns the pipe handle
+            with os.fdopen(fd, "r+b", buffering=0) as f:
+                serve_replies(fake, f)
+        finally:
+            if owned:
+                kernel.CloseHandle(handle)
+
+    worker = threading.Thread(target=one, daemon=True)
+    worker.start()
+    return lambda: worker.join(timeout=5)
 
 
 def bridge_driving(tour, a, states, rec):
@@ -603,8 +645,12 @@ def bridge_driving(tour, a, states, rec):
     short = len(tempfile.gettempdir()) <= 48 or not os.path.isdir("/tmp")
     with tempfile.TemporaryDirectory(prefix="tour-", dir=None if short else "/tmp") as d:
         fake = FakeGame(a["bancs"])
-        path = os.path.join(d, "control.sock")
-        srv = serve(fake, path)
+        if os.name == "nt":
+            path = "\\\\.\\pipe\\wondershot-tour-" + Path(d).name
+            stop_server = serve_pipe(fake, path)
+        else:
+            path = os.path.join(d, "control.sock")
+            stop_server = serve(fake, path)
         b = bridge.Bridge(path, 5)
         live = os.path.join(d, "live.txt")
         open(live, "w").close()
@@ -715,7 +761,7 @@ def bridge_driving(tour, a, states, rec):
         g.steps.close()
         drive.stop_game(None, b)
         b.close()
-        srv.close()
+        stop_server()
 
 
 def folder_kept(tour):
@@ -787,8 +833,8 @@ def folder_kept(tour):
     if '"HOS_ENV_FILE": no_env' not in src or '[exe, "--user", user]' not in src:
         fail("the game reads the folder's longshot_env.txt, or its saves are not the run's own")
     # tour.md: no path of the run's, the options as the runs had them
-    if tour.published_settings({"RX_VK_SHOTS": "/home/u/run/shots", "RX_VK_PGO_FILE": "/r/vk.profraw", "RX_VK_SHOT_W": "320",
-                                "HOS_OUTPUT_RES": "640x360", "RX_VK_X": "/abs"}) != {"RX_VK_SHOT_W": "320", "HOS_OUTPUT_RES": "640x360"}:
+    if tour.published_settings({"RX_VK_SHOTS": os.path.abspath("shots"), "RX_VK_PGO_FILE": os.path.abspath("vk.profraw"), "RX_VK_SHOT_W": "320",
+                                "HOS_OUTPUT_RES": "640x360", "RX_VK_X": os.path.abspath("abs")}) != {"RX_VK_SHOT_W": "320", "HOS_OUTPUT_RES": "640x360"}:
         fail("tour.md would name a path of the run's")
     # a stopped tour: its run given time to put the folder back, not killed a quarter of a second in
     class Child:
@@ -979,8 +1025,19 @@ def vk_profile(tour, a):
         if vkprofile.counting_renderer(counting) != os.path.join(counting, "longshot_vk.so") or vkprofile.counting_renderer(plain) or \
                 vkprofile.counting_renderer(none):
             fail("a counting renderer is not told apart from another")
+        legacy = os.path.join(none, "longshot_vk.dll")
+        current = os.path.join(none, "wonder_vk.dll")
+        Path(legacy).write_bytes(vkprofile.PGO_MARK)
+        if vkprofile.counting_renderer(none) != legacy:
+            fail("a legacy Windows counting renderer is not recognized")
+        Path(current).write_bytes(b"not instrumented")
+        if vkprofile.counting_renderer(none):
+            fail("a stale legacy DLL makes a non-counting Wondershot renderer look instrumented")
+        Path(current).write_bytes(vkprofile.PGO_MARK)
+        if vkprofile.counting_renderer(none) != current:
+            fail("the instrumented Wondershot Windows renderer is not chosen")
         # run and tour refuse a game whose renderer does not count, before anything in its folder is touched
-        open(os.path.join(plain, "longshot"), "w").close()
+        open(bridge.game_exe(plain), "w").close()
         p = tour.parser()
         for argv in (["run", "--game", plain, "--out", os.path.join(d, "out"), "--vk-profile", os.path.join(d, "prof"),
                       "--no-mem-guard"],
@@ -1211,9 +1268,10 @@ def main():
     memory_guard(tour, a)
     worth(tour, states, rec)
     vk_profile(tour, a)
-    game_copy(tour)
-    print("pipeline tour: source, route, presses, command line, lists, bridge, memory guard, worth, renderer profile and "
-          "game copy ok")
+    if sys.platform.startswith("linux"):
+        game_copy(tour)  # GNU cp's reflink and hard-link paths
+    print("pipeline tour: source, route, presses, command line, lists, bridge, memory guard, worth and renderer profile ok"
+          + ("; Linux game copy ok" if sys.platform.startswith("linux") else ""))
 
 
 if __name__ == "__main__":

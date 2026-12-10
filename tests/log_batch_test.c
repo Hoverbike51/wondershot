@@ -38,6 +38,8 @@ static size_t out_size(void) {
     return n;
 }
 
+static void hos_err_write(const char *line, size_t length) { spy_append(line, length); }
+
 #define fputs spy_fputs
 #define fwrite spy_fwrite
 #define fflush spy_fflush

@@ -100,6 +100,7 @@ static bool all(bvec3 v) { return v.r && v.g && v.b; }
 static bool any(bvec3 v) { return v.r || v.g || v.b; }
 static bvec3 greaterThan(vec3 a, vec3 b) { return {a.r > b.r, a.g > b.g, a.b > b.b}; }
 static vec3 max(vec3 a, vec3 b) { return {a.r > b.r ? a.r : b.r, a.g > b.g ? a.g : b.g, a.b > b.b ? a.b : b.b}; }
+using std::abs;
 using std::pow;
 '''
 

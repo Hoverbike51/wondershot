@@ -184,10 +184,20 @@ int main(int argc, char** argv) {
         begin(0, 2); require(res[0].streams.size() == 1 && cur->stream == first, "pool retry duplicated/replaced stream");
         fail_pool = false; begin(0, 3); require(bind_tail(), "pool retry did not recover"); copied(63, 51);
     } else if (mode == "parallel") {
-        // Actual TLS selection and serialized resource admission, without concurrent growth of fixture maps.
-        std::thread a([] { begin(0); std::vector<uint8_t> input(31, 17); require(stream_copy(input.data(), input.size()).buffer != VK_NULL_HANDLE, "worker0 copy"); });
-        std::thread b([] { begin(1); std::vector<uint8_t> input(63, 51); require(stream_copy(input.data(), input.size()).buffer != VK_NULL_HANDLE, "worker1 copy"); });
-        a.join(); b.join(); require(res.size() == 2 && res[0].stream != res[1].stream, "worker slot ownership");
+        // Different recording workers, with the renderer's serialized admission contract.
+        std::mutex recording;
+        const auto worker = [&](int slot, size_t size, uint8_t fill) {
+            std::lock_guard<std::mutex> lock(recording);
+            require(cur == nullptr, "worker must start with its own recording state");
+            begin(slot);
+            std::vector<uint8_t> input(size, fill);
+            const auto copy = stream_copy(input.data(), input.size());
+            require(cur == &res[slot] && copy.buffer != VK_NULL_HANDLE && copy.buffer == res[slot].stream,
+                    "worker must copy to its own slot");
+        };
+        std::thread a(worker, 0, 31, 17), b(worker, 1, 63, 51);
+        a.join(); b.join();
+        require(res.size() == 2 && res[0].stream != res[1].stream, "worker slot ownership");
     } else {
         begin(); copied(127, 23);
         const auto old = cur->stream; const auto used = cur->used; const auto count = buffers.size();

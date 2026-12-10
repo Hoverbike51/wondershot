@@ -7,11 +7,12 @@ A64_NO_VBYTES=1 (as before). The first must call the helper and keep no byte loo
 tests/vbytes_test.c runs both from the same random Ctx (index bytes biased to the edges: 15, 16, 0x6f-0x90, 0xff) and
 compares all 32 vector registers. Built for -march=native, x86-64-v3, x86-64-v2 (SSSE3: the PSHUFB path) and x86-64
 (SSE2 only: the fallback), on Windows and Linux; a build this CPU cannot run (x86-64-v3 without AVX2, say) exits 3 at
-once and is reported as skipped. Then timed at the game's -O1 -march=native.
+once and is reported as skipped. By default, also timed at the game's -O1 -march=native. The suite uses a bounded correctness run.
 
     python -I -B tests/test_vbytes.py [--cc clang] [--cxx clang++] [--random 1000000]
 """
 import argparse
+from contextlib import nullcontext
 import os
 import platform
 import sys
@@ -21,6 +22,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import test_fpx_sticky as fs  # noqa: E402
+
+RUN_ALL_ARGS = ["--random", "1024", "--no-timing"]
 
 SEED = 20261115
 MARCHES = ("native", "x86-64-v3", "x86-64-v2", "x86-64")
@@ -121,14 +124,18 @@ def generate(cxx, tmp, flags):
     import fastvec   # (the passes under test live there, around the kit's: nx2/fastvec.py)
     fastvec.install()
     used = set()
-    try:
-        a64_rtgen.write(tmp)
-        lifted = lifted_cases(a64emit, a64_lift, used)
-    finally:
-        if a64emit._lib is not None:
-            import _ctypes
-            (_ctypes.FreeLibrary if os.name == "nt" else _ctypes.dlclose)(a64emit._lib._handle)
-            a64emit._lib = None
+    # Python's secure DLL search does not use PATH for dependent DLLs.
+    # Scope the compiler's own runtime directory to this fixture only.
+    deps = os.add_dll_directory(os.path.dirname(os.path.abspath(cxx))) if os.name == "nt" else nullcontext()
+    with deps:
+        try:
+            a64_rtgen.write(tmp)
+            lifted = lifted_cases(a64emit, a64_lift, used)
+        finally:
+            if a64emit._lib is not None:
+                import _ctypes
+                (_ctypes.FreeLibrary if os.name == "nt" else _ctypes.dlclose)(a64emit._lib._handle)
+                a64emit._lib = None
     with open(os.path.join(tmp, "vbytes_lifted.h"), "w", newline="\n") as f:
         f.write(lifted)
     with open(os.path.join(tmp, "a64_fpx.h"), "w", newline="\n") as f:
@@ -140,6 +147,7 @@ def main():
     p.add_argument("--cc")
     p.add_argument("--cxx")
     p.add_argument("--random", type=int, default=1000000)
+    p.add_argument("--no-timing", action="store_true", help="skip the optional microbenchmark")
     a = p.parse_args()
     if platform.machine().lower() not in ("x86_64", "amd64"):
         fs.skip("not an x86-64 host: %s" % platform.machine())
@@ -147,6 +155,8 @@ def main():
     cxx = fs.compiler(a.cxx, "CXX", ("clang++", "g++", "c++"), "clang++")
     if not cc or not cxx:
         fs.skip("no C compiler" if not cc else "no C++ compiler")
+    if a.random <= 0:
+        p.error("--random must be positive")
     t0 = time.time()
     failed = []
     with tempfile.TemporaryDirectory(prefix="longshot-vbytes-") as tmp:
@@ -164,12 +174,13 @@ def main():
                 continue
             if r.returncode:
                 failed.append("%s (exit %d)" % (march, r.returncode))
-        exe = os.path.join(tmp, "vbytes_time.exe")
-        fs.build([cc] + fs.target_flags(cc, tmp) + ["-march=native", "-ffp-contract=off", "-fno-strict-aliasing", "-O1",
-                  "-D_CRT_SECURE_NO_WARNINGS", "-I" + os.path.join(fs.KIT, "rt"), "-I" + tmp,
-                  os.path.join(ROOT, "tests", "vbytes_test.c"), os.path.join(tmp, "a64_suyu.c"), "-o", exe], "the timing driver")
-        r = fs.run([exe, "time"], timeout=1800)
-        print("timing at -O1 -march=native:\n" + r.stdout.rstrip())
+        if not a.no_timing:
+            exe = os.path.join(tmp, "vbytes_time.exe")
+            fs.build([cc] + fs.target_flags(cc, tmp) + ["-march=native", "-ffp-contract=off", "-fno-strict-aliasing", "-O1",
+                      "-D_CRT_SECURE_NO_WARNINGS", "-I" + os.path.join(fs.KIT, "rt"), "-I" + tmp,
+                      os.path.join(ROOT, "tests", "vbytes_test.c"), os.path.join(tmp, "a64_suyu.c"), "-o", exe], "the timing driver")
+            r = fs.run([exe, "time"], timeout=1800)
+            print("timing at -O1 -march=native:\n" + r.stdout.rstrip())
     print("vbytes: %s in %.0f s" % ("FAILED: " + ", ".join(failed) if failed else "ok", time.time() - t0))
     sys.exit(1 if failed else 0)
 

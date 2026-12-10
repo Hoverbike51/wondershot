@@ -58,6 +58,15 @@ POSIX_WIN32 = r'''
 #include <unistd.h>
 #include <wchar.h>
 #include <stdarg.h>
+/* Emulate the Windows CRT's bounded _TRUNCATE case in this POSIX fixture. */
+#define _TRUNCATE ((size_t)-1)
+static int _vsnwprintf_s(wchar_t *out, size_t capacity, size_t count,
+                        const wchar_t *format, va_list args) {
+    if (!capacity || count != _TRUNCATE) return -1;
+    int n = vswprintf(out, capacity, format, args);
+    out[capacity - 1] = L'\0';
+    return n < 0 || (size_t)n >= capacity ? -1 : n;
+}
 typedef unsigned long DWORD;
 typedef int BOOL;
 typedef void *HANDLE;

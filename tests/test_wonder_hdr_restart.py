@@ -1,9 +1,16 @@
 """HDR keeps its startup rendering mode while the saved menu choice awaits a restart."""
+import argparse
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--cxx', default=os.environ.get('CXX', 'clang++'))
+args = parser.parse_args()
 
 root = Path(__file__).resolve().parents[1]
 menu = (root / 'gpu/vk/vk_menu.cpp').read_text(encoding='utf-8')
@@ -38,7 +45,7 @@ int main() {
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp)/'test.cpp'; exe = Path(tmp)/'test.exe'
     source.write_text(program, encoding='utf-8')
-    subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(exe)], check=True)
+    subprocess.run([args.cxx, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
 # Every window gets the float format, not only the first: the Window aspect makes a new one at each resize.
@@ -70,6 +77,6 @@ int main() {
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp)/'window.cpp'; exe = Path(tmp)/'window.exe'
     source.write_text(program, encoding='utf-8')
-    subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++20', str(source), '-o', str(exe)], check=True)
+    subprocess.run([args.cxx, '-std=c++20', str(source), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 print('PASS: HDR remains in its startup mode until restart, in both directions')

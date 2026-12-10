@@ -16,6 +16,7 @@ HINT = "SDL_VIDEO_WAYLAND_PREFER_LIBDECOR"
 
 HARNESS = r"""
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,6 +48,16 @@ static int hos_monitor_screen_size(int* w, int* h) {
 }
 static int hos_posix_window[4];
 static int sdl_ready;
+static void wonder_live_publish(int, int) { if (inits != 1) std::abort(); }
+static void install_x11_io_handler() {}
+static void dl_iterate_phdr(void (*)(), void*) { if (inits != 1) std::abort(); }
+// This check is about initialization hints, not the live-window aspect preset.
+enum { HOS_WONDER_WINDOW_ASPECT = 2 };
+int hos_ini_option(const char*, int fallback) { return fallback; }
+static void* window;
+static uint64_t wonder_window_pixels;
+static void create_window() { std::abort(); }
+static void hos_sdl_pixel_size(void*, int*, int*) { std::abort(); }
 int hos_display_owns_sdl(void) { return sdl_ready; }
 
 #include "display_init_actual.inc"
@@ -92,7 +103,7 @@ def main():
     env = dict(os.environ)
     env["PATH"] = str(Path(cxx).parent) + os.pathsep + env.get("PATH", "")
     env.pop("HOS_HEADLESS", None)
-    for name in ("SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER", "XDG_CURRENT_DESKTOP", HINT):
+    for name in ("SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER", "XDG_CURRENT_DESKTOP", "HOS_WINDOW_ASPECT", HINT):
         env.pop(name, None)
     with tempfile.TemporaryDirectory(prefix="longshot-libdecor-hint-") as folder:
         tmp = Path(folder)

@@ -61,9 +61,9 @@ def main():
         subprocess.run(command + ['-o', str(executable)], check=True)
         # Synthetic image marker exercises options_path's relative --user behavior, not game discovery.
         (game/'image.bin').write_text('synthetic fixture marker', encoding='utf-8')
-        files = {game/'longshot_options.ini': 'audio_output_device_id=from-game\n',
-                 user/'longshot_options.ini': 'audio_output_device_id=from-user\n',
-                 relative/'longshot_options.ini': 'audio_output_device_id=from-relative-user\n',
+        files = {game/'wonder_options.ini': 'audio_output_device_id=from-game\n',
+                 user/'wonder_options.ini': 'audio_output_device_id=from-user\n',
+                 relative/'wonder_options.ini': 'audio_output_device_id=from-relative-user\n',
                  temp/'override.ini': 'audio_output_device_id=from-override\n'}
         for path, text in files.items():
             path.write_text(text, encoding='utf-8')
@@ -71,7 +71,7 @@ def main():
 
         def run(expected, *argv, **overrides):
             env = {k: v for k, v in os.environ.items() if k not in
-                   ('HOS_OPTIONS_FILE', 'TEST_NO_PATH', 'TEST_EXPECTED_ID')}
+                   ('HOS_OPTIONS_FILE', 'HOS_PORTABLE', 'TEST_NO_PATH', 'TEST_EXPECTED_ID')}
             env.update(TEST_EXPECTED_ID=expected, **overrides)
             subprocess.run([str(executable), *map(str, argv)], cwd=temp, env=env, check=True, timeout=30)
 

@@ -668,9 +668,15 @@ def frames_checks(exe, tmp, quick=False):
 
 def build(cxx, tmp, broken=False, conc=False):
     stem, ext = os.path.splitext(cxx) if cxx.lower().endswith(".exe") else (cxx, "")
-    cc = stem[:-2] + ext if stem.endswith("++") else "cc"   # (the C compiler beside the C++ one)
-    if Path(cc).name == "g" or cc.endswith("-g"):
-        cc += "cc"
+    # Replace the compiler suffix before restoring .exe; g++.exe -> gcc.exe.
+    if stem.endswith("clang++"):
+        cc = stem[:-2] + ext
+    elif stem.endswith("g++"):
+        cc = stem[:-3] + "gcc" + ext
+    elif stem.endswith("c++"):
+        cc = stem[:-3] + "cc" + ext
+    else:
+        cc = os.environ.get("CC") or "cc"
     d = Path(tmp) / ("broken%d" % len(list(Path(tmp).glob("broken*"))) if broken else "conc" if conc else "ok")
     d.mkdir()
     src = (ROOT / "host/hos_zstd.c").read_text(encoding="utf-8")

@@ -205,7 +205,7 @@ def main():
     code += block(sdl, "static int get_all(") + "\n" + block(sdl, "const char *hos_sdl_pad_name(") + "\n"
     if "void hos_sdl_pad_log_connection(" in sdl:
         code += block(sdl, "void hos_sdl_pad_log_connection(") + "\n"
-    at = pad.index("\n", pad.index("pads[slot].motion_only = 0;")) + 1
+    at = pad.index("hos_sdl_pad_log_connection(gc,")
     connection = pad[at:pad.index(";", at) + 1].strip()
     code += FIXTURE.replace("ACTUAL_CONNECTION", connection)
     with tempfile.TemporaryDirectory(prefix="longshot-sdl-diagnostics-") as temp:

@@ -22,7 +22,9 @@ PGO_ENV = "RX_VK_PGO_FILE"
 PGO_MARK = b"RX_VK_PGO_FILE\x00"   # (the counting renderer's getenv: only its copy of pgo_rt.c names it, -DPGO_ENV)
 PGO_RAW_MAGIC = struct.pack("<Q", 0xff6c70726f667281)   # (LLVM's raw profile, host/pgo_rt.c pgo_write: \xfflprofr\x81)
 PGO_WAIT_S = 10           # (the writer looks every 500 ms; a written file comes within a second)
-RENDERERS = ("longshot_vk.so", "longshot_vk.dll")   # (beside the game's executable: host/rx_backend.c load_vulkan)
+# Beside the game's executable. Prefer the current module over a leftover
+# Longshot DLL when inspecting a Windows build.
+RENDERERS = ("wonder_vk.dll", "longshot_vk.so", "longshot_vk.dll")
 VK_PROFILE = os.path.join("assets", "profiles", "longshot_vk.profdata.xz")
 VK_PROFILE_WORK = os.path.join("work", "longshot_vk.profdata")   # (what nx2/make_game.py builds with, before the committed one)
 
@@ -50,6 +52,7 @@ def counting_renderer(exe_dir):
                 if PGO_MARK in tail + chunk:
                     return path
                 tail = chunk[-len(PGO_MARK):]
+        return None
     return None
 
 

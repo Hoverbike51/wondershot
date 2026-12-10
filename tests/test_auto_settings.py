@@ -1,6 +1,6 @@
-"""Compile and run the Quality preset Auto (this PC)'s rules (gpu/vk/auto_settings.h; no game/GPU), and check that the menu and
-the renderer still use them: the preset row reaches Auto, a first start starts on it, and the hardware is read once the window is
-known.
+"""Compile and run the inherited Auto hardware rules without a game or GPU.
+Check that Wonder's opt-in startup diagnostic can still select the preset, does
+not persist retired tuning keys, and reads hardware once the window is known.
 
 python -I -B tests/test_auto_settings.py [--cxx g++]
 """
@@ -36,19 +36,21 @@ def body(text, marker):
 
 def check_source():
     menu = menu_text(ROOT)   # (vk_menu.cpp and its modules, their rows as table lines, #1633)
-    need("vk_menu.cpp", menu, ['{TAB_GRAPHICS, "Quality preset", &opts.preset, 0, 6, 1, tx_preset,', '"Auto (this PC)"',
+    need("vk_menu.cpp", menu, ['"Auto (this PC)"',
+                               'if (first && (!env_int("RX_VK_AUTO_PRESET", 0) || env_on("RX_VK_LOW_SPEC"))) return;',
                                "if (first) opts.preset = kAutoPreset;",
-                               "::auto_settings::choose(hw)", "if (fp == auto_for)", 'fprintf(f, "auto_for=%016llx\\n"',
-                               # (save() keeps the lines it does not write: each auto_ key must be one it writes, or the old
-                               # line, kept after the new one, wins at the next start)
-                               '|| key == "memory_budget" || key == "auto_for" ||',
-                               'key == "auto_tuned" || key == "auto_output" || key == "auto_steps";',
-                               # (the measured tuning in play: from the replay's windows, finished once for this PC, its steps
-                               # kept across restarts)
-                               "::auto_settings::tune(tuning,", 'fprintf(f, "auto_tuned=%016llx\\n"', 'fprintf(f, "auto_steps=%d,%d\\n"',
-                               'if (!strcmp(line, "auto_steps"))',
-                               # (the hardware changed, or Auto chosen on the row: all of its rows)
+                               "::auto_settings::choose(hw)", "if (fp == auto_for)",
+                               "::auto_settings::tune(tuning,",
                                "apply_auto();   // (the hardware changed)", "apply_auto();   // (chosen on the row"])
+    # The diagnostic preset is not offered to players in Wondershot, and its old
+    # tuning fingerprints must not survive an options rewrite.
+    module = (ROOT / "gpu/vk/menu/preset.cpp").read_text(encoding="utf-8")
+    need("preset.cpp", module, ['.key = "quality_preset"'])
+    save = body(menu, "void save() {")
+    for key in ("auto_for", "auto_tuned", "auto_output", "auto_steps"):
+        need("save()", save, ['key == "%s"' % key])
+        if re.search(r'"%s=' % key, save):
+            raise SystemExit("save(): retired %s value is written again" % key)
     need("vk_menu.h", (ROOT / "gpu/vk/vk_menu.h").read_text(encoding="utf-8"), ["constexpr int kAutoPreset = 6;"])
     if "constexpr int kAutoPreset" in menu:
         raise SystemExit("vk_menu.cpp defines kAutoPreset again: vk_menu.h has it")

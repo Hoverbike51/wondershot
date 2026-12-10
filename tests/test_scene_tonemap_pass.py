@@ -1,7 +1,7 @@
 """The scene tone map pass (gpu/vk/eden/shader_recompiler/ir_opt/scene_tonemap_pass.h) on synthetic IR: the game's scene
 mapping shape takes PsychoV35 with each channel where its luminance weight says, the exposure and the peak its own constant
 buffer words, including a shared exp2 adaptation multiplier; the shapes it must not take are left as they are (tests/scene_tonemap_ir.cpp). And the wiring: the program's
-key and translation agree on it, the picks are dropped when the row changes, the row shows with Native HDR only.
+key and translation agree on it, the picks are dropped when the row changes, it never runs without the active Native HDR mode.
 
 python -I -B tests/test_scene_tonemap_pass.py [--cxx clang++]
 """
@@ -65,20 +65,18 @@ def wiring():
         fails.append("the pass after the NaN guard: its output unguarded")
     if "picks.clear();\n            prog_fast[0].on = prog_fast[1].on = false;" not in shader:
         fails.append("the picks not dropped when the tone mapper changes")
-    if "bool scene_tonemap_on() { return dev.hdr && opts.hdr == 2 && opts.hdr_tonemap == 1; }" not in menu:
-        fails.append("scene_tonemap_on is not Native HDR with the row on")
-    # (the row is the HDR module's, gpu/vk/menu/hdr.cpp (#1633): Vanilla and PsychoV35, shown with Native HDR alone)
+    if "bool scene_tonemap_on() { return dev.hdr && menu_hdr_running() == 2 && opts.hdr_tonemap == 1; }" not in menu:
+        fails.append("scene_tonemap_on does not follow the latched HDR mode")
+    # Wondershot does not expose Longshot's tone mapper control. Preserve the
+    # compiler coverage without requiring a legacy menu row.
     hdr = (VK / "menu" / "hdr.cpp").read_text(encoding="utf-8")
-    row = re.search(r'\.key = "hdr_tone_mapper",.*?\}\)', hdr, re.S)
-    if not row or ".value = &opts.hdr_tonemap, .lo = 0, .hi = 1, .choices = {\"Vanilla\", \"PsychoV35\"}" not in row.group(0):
-        fails.append("the HDR tone mapper row")
-    if not row or ".shown = [] { return opts.hdr == 2; }" not in row.group(0):
-        fails.append("the tone mapper row shown without Native HDR")
+    if '.key = "hdr_tone_mapper"' in hdr:
+        fails.append("the RenoDX-style Wonder menu exposes the legacy tone mapper row")
     if "int hdr_tonemap = 0;" not in (VK / "vk_menu.h").read_text(encoding="utf-8"):
         fails.append("the tone mapper not Vanilla out of the box")
     if fails:
         raise SystemExit("FAIL: " + "; ".join(fails))
-    print("wiring: the key, the translation, the picks and the row agree")
+    print("wiring: the key, the translation, the picks and the latched HDR mode agree")
 
 
 def main():

@@ -18,6 +18,9 @@
    Linux has no console of its own to show: hos_console_state says 0 and the renderer draws the ring in a panel of its own. */
 #include "hos.h"
 #include <stdio.h>
+#ifdef _WIN32
+#include <io.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
@@ -78,7 +81,7 @@ static void bind_std(void) {
     for (int i = 0; i < 3; i++) {
         FILE *const stream = i == 0 ? stdin : i == 1 ? stdout : stderr;
         const HANDLE h = GetStdHandle(which[i]);
-        if (fileno(stream) >= 0 || !h || h == INVALID_HANDLE_VALUE || GetFileType(h) != FILE_TYPE_CHAR) continue;
+        if (_fileno(stream) >= 0 || !h || h == INVALID_HANDLE_VALUE || GetFileType(h) != FILE_TYPE_CHAR) continue;
         if (freopen(i ? "CONOUT$" : "CONIN$", i ? "w" : "r", stream) && i == 2) setvbuf(stderr, NULL, _IONBF, 0);
     }
 }
@@ -86,7 +89,7 @@ static void bind_std(void) {
 /* What the log writes to stderr (host/hos_thread.c). A GUI program's C stream stderr has no descriptor (fileno -2) whatever
    the handle behind it is, and writes to it go nowhere: those lines go to the handle itself. */
 void hos_err_write(const char *text, size_t n) {
-    if (fileno(stderr) >= 0) {
+    if (_fileno(stderr) >= 0) {
         fwrite(text, 1, n, stderr);
         fflush(stderr);
         return;

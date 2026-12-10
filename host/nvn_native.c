@@ -4123,7 +4123,8 @@ void hos_wonder_window_present(Ctx *c) {   /* after 0x8033AE78 */
         // metadata needs initialisation here. Avoid faulting in the image pool
         // on the presentation thread before the resize can take effect.
         const int eager = env_on("HOS_WONDER_EAGER_WINDOW_ZERO");
-        memset(GP(addr), 0, eager ? region : 0x10000);
+        if (eager) hos_guest_fill(addr, 0, region);
+        else memset(GP(addr), 0, 0x10000);   /* (only the CPU-side NVN metadata) */
         const int64_t cleared = hos_now_ns();
         wonder_window_pool *wp = (wonder_window_pool *)GP(addr);
         wp->builder.mem = addr + 0x10000;

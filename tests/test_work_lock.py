@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "nx2"))
 import make_game  # noqa: E402
 
-HOLD = ("import sys; sys.path.insert(0, %r); import make_game; make_game.lock_work(sys.argv[1]); print('held', flush=True); "
-        "sys.stdin.read()" % str(ROOT / "nx2"))
+HOLD = ("import os, sys; sys.path.insert(0, %r); import make_game; make_game.lock_work(sys.argv[1]); print('held', flush=True); "
+        "os._exit(17) if sys.stdin.readline().strip() == 'exit-now' else make_game.release_work()" % str(ROOT / "nx2"))
 
 with tempfile.TemporaryDirectory() as top:
     work = os.path.join(top, "work")
@@ -35,8 +35,16 @@ with tempfile.TemporaryDirectory() as top:
         holder.wait(timeout=30)
     killed = subprocess.Popen([sys.executable, "-I", "-c", HOLD, work], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert killed.stdout.readline().strip() == "held"
-    killed.kill()
-    killed.wait(timeout=30)
+    if os.name == "nt":
+        # A venv's Python.exe can be a launcher, not the process that owns
+        # the lock. Have the real holder abort without cleanup.
+        killed.stdin.write("exit-now\n")
+        killed.stdin.flush()
+        assert killed.wait(timeout=30) == 17
+    else:
+        killed.kill()
+        assert killed.wait(timeout=30) < 0
+    killed.stdin.close()
     make_game.lock_work(work)   # (the build before ended, or was killed: its lock went with it)
     held = make_game._WORK_LOCK[1]
     make_game.lock_work(work)   # (a second main() in the same process: the lock it holds, kept)
@@ -48,7 +56,7 @@ with tempfile.TemporaryDirectory() as top:
     holder = subprocess.Popen([sys.executable, "-I", "-c", HOLD, work], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         assert holder.stdout.readline().strip() == "held"   # (another build takes the first folder while this one holds "other")
-        make_game._WORK_LOCK[1].close()
+        make_game.release_work()
     finally:
         holder.stdin.close()
         holder.wait(timeout=30)

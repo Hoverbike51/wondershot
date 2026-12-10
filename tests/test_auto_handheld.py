@@ -63,7 +63,11 @@ static void check(const char* what, int type, const char* name, const char* stea
     // (handheld -1: either; an integrated GPU is Minimum whichever)
     Props p{type, {}, 0x1002};
     std::snprintf(p.deviceName, sizeof p.deviceName, "%s", name);
+#ifdef _WIN32
+    _putenv_s("SteamDeck", steamdeck ? steamdeck : "");
+#else
     if (steamdeck) setenv("SteamDeck", steamdeck, 1); else unsetenv("SteamDeck");
+#endif
     ::auto_settings::Hardware hw = detect(p);
     hw.vram_mb = vram, hw.ram_mb = 32768, hw.mesh_native = true;
     const ::auto_settings::Choice c = ::auto_settings::choose(hw);

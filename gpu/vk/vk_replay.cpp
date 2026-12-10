@@ -12,6 +12,10 @@
 // RX_VK_SHOT_EVERY-th one (default 300) there as a PNG.
 #include <algorithm>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <cerrno>
@@ -4573,7 +4577,23 @@ bool write_png(const char* path, const uint8_t* rgba, uint32_t w, uint32_t h) {
         FILE* f = nullptr;
         for (int attempt = 0; attempt < 128; attempt++) {
             temporary = std::string(path) + ".part." + std::to_string(next.fetch_add(1, std::memory_order_relaxed));
+#ifdef _WIN32
+            // Some Windows CRTs reject the C11 "x" fopen mode. Keep creation
+            // exclusive, then wrap only our newly owned descriptor.
+            const int fd = _open(temporary.c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY,
+                                 _S_IREAD | _S_IWRITE);
+            if (fd >= 0) {
+                f = _fdopen(fd, "wb");
+                if (!f) {
+                    const int error = errno;
+                    _close(fd);
+                    if (remove(temporary.c_str()) != 0) failed("temporary cleanup", errno);
+                    return failed("stream", error);
+                }
+            }
+#else
             f = fopen(temporary.c_str(), "wbx");
+#endif
             if (f || errno != EEXIST) break;
         }
         if (!f) return failed("open", errno);

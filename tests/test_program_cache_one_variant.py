@@ -92,7 +92,7 @@ def main():
         out = {}
         # (each way twice: the SPIR-V in the records, and in the shader store, gpu/vk/spirv_pack.h)
         for mode, store in (("whole", None), ("light", None), ("whole-store", folder / "store-w"), ("light-store", folder / "store-l")):
-            ran = subprocess.run([str(exe), mode.split("-")[0]] + ([str(store)] if store else []), capture_output=True, text=True, timeout=60)
+            ran = subprocess.run([str(exe), mode.split("-")[0]] + ([str(store)] if store else []), cwd=folder, capture_output=True, text=True, timeout=60)
             if ran.returncode:
                 raise SystemExit("%s: %s%s" % (mode, ran.stdout, ran.stderr))
             out[mode] = ran.stdout.splitlines()

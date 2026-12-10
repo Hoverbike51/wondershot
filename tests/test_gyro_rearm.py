@@ -31,13 +31,15 @@ def main():
     src = (ROOT / "host/pad_sdl.c").read_text(encoding="utf-8")
     start = src.index("    /* (a gyroscope reading the very same values for over a second has stopped")
     start = src.index("    {", start)
-    end = src.index("            same_since = 0;\n        }\n    }\n", start) + len("            same_since = 0;\n        }\n    }\n")
+    end = src.index("            m->same_since = 0;\n        }\n    }\n", start) + len("            m->same_since = 0;\n        }\n    }\n")
     block = src[start:end]
     fixture = r'''#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 enum { HOS_SDL_SENSOR_ACCEL = 1, HOS_SDL_SENSOR_GYRO = 2 };
 static struct { void *gc; int motion_on; } pads[1];
+typedef struct { int64_t same_since, rearm_ns; float last_a[3], last_g[3]; } Motion;
+static Motion motion;
 static int offs, logs;
 static int hos_sdl_pad_sensor_enable(void *gc, int sensor, int on) { (void)gc; (void)sensor; if (!on) offs++; return 1; }
 static const char *hos_sdl_pad_name(void *gc) { (void)gc; return "Steam Controller"; }
@@ -45,7 +47,7 @@ static void hos_log(const char *fmt, ...) { (void)fmt; logs++; }
 static void step_a(int64_t now, int read, float gx, float ay) {
     const int pick = 0;
     float a[3] = {0.0f, ay, -3.5f}, g[3] = {gx, 0.25f, -0.5f};
-    (void)a;
+    Motion *m = &motion;
 ''' + block + r'''
 }
 static void step(int64_t now, int read, float gx) { step_a(now, read, gx, -8.6f); }

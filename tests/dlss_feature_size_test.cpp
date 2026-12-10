@@ -17,7 +17,7 @@ enum NVSDK_NGX_PerfQuality_Value {
     NVSDK_NGX_PerfQuality_Value_DLAA = 5
 };
 constexpr int NVSDK_NGX_DLSS_Hint_Render_Preset_K = 11, NVSDK_NGX_DLSS_Hint_Render_Preset_L = 12,
-              NVSDK_NGX_DLSS_Hint_Render_Preset_M = 13, NVSDK_NGX_DLSS_Hint_Render_Preset_Default = 0;
+              NVSDK_NGX_DLSS_Hint_Render_Preset_M = 13, NVSDK_NGX_DLSS_Hint_Render_Preset_Default = 0, NVSDK_NGX_DLSS_Hint_Render_Preset_E = 5;
 constexpr int NVSDK_NGX_DLSS_Feature_Flags_MVLowRes = 1, NVSDK_NGX_DLSS_Feature_Flags_IsHDR = 2,
               NVSDK_NGX_DLSS_Feature_Flags_AutoExposure = 4;
 constexpr const char* NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA = "aa";
@@ -49,6 +49,9 @@ struct State {
 State state;
 State& st() { return state; }
 std::atomic<bool> present_native_pq{false};
+namespace perf_report { constexpr int kDlssRecreated = 1; }
+void perf_event(int) {}
+bool temporal_prewarm_on() { return false; }
 bool temporal_hdr_input() { return false; }   // (vk_temporal.cpp: DLAA before the bloom, not in this fixture)
 uint64_t frame = 0;
 uint64_t texture_frame_no() { return frame; }

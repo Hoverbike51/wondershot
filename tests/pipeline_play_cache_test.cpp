@@ -20,8 +20,13 @@
 #include <thread>
 #include <vector>
 #include "compute_gate.h"   // the scoped Linux memory budget in the extracted pcache_load_off
+#include "precompile_save.h"
+#include "pcache_load.h"
+#include "nvidia_cache_limit.h"
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX   // (the extracted code calls std::max: no min/max macros from windows.h)
+#endif
 #include <windows.h>
 #else
 constexpr unsigned MOVEFILE_REPLACE_EXISTING = 1;
@@ -48,8 +53,10 @@ struct VkPipelineCacheCreateInfo {
     size_t initialDataSize = 0;
     const void* pInitialData = nullptr;
 };
+constexpr int VK_DRIVER_ID_NVIDIA_PROPRIETARY = 4;
 struct {
     int device = 1;
+    int driver_id = 0;   // (not NVIDIA; the explicit overrides are tested below)
     struct { bool pipelineCreationCacheControl = true; } vk13;
     struct { unsigned vendorID = 0; } props;
     // (dev.policy, which pcache_fetch_lock_on and serial_builds_on read: gpu/vk/device_policy.h makes the two of the GPU's
@@ -72,6 +79,7 @@ std::string pcache_dir, pcache_path;
 // builds count towards a save, and the cache's data size last read or written)
 std::atomic<int64_t> pcache_built_since_save{0};
 thread_local bool pcache_save_between = false;   // (vk_draw.cpp: a save run between two serial builds, Intel; not here)
+thread_local precompile_save::Outcome pcache_save_outcome;
 std::atomic<bool> pcache_save_owed{false};
 std::atomic<int> creates{0}, destroys{0}, merges{0}, compiles{0}, failed_moves{0};
 std::atomic<int> fail_moves{0};   // (the next moves into place that fail)
@@ -248,14 +256,25 @@ using mkwvk::PipelineCacheFile;
 struct { std::atomic<int64_t> play_from_driver{0}, play_from_start{0}, play_compiled{0}; } census;
 thread_local struct { uint8_t made_how = 0; } use_counters;
 #include "pipeline_play_cache.inc"
+std::atomic<int> save_threads_finished{0};
+void helper_thread_start() {
+    // This fixture does not model scheduler setup. Signal at thread exit, after the real save
+    // has finished and released its busy flag, rather than as soon as it deletes a cache.
+    struct Finished { ~Finished() { ++save_threads_finished; } };
+    thread_local Finished mark;
+    (void)mark;
+}
 #include "pipeline_cache_save.inc"
 
 std::string cache_path(const char*) { return pcache_dir; }
 uint64_t program_cache_stamp() { return 17; }
 namespace pcache_stamp {
 struct Dropped { size_t files; uint64_t bytes; };
-Dropped check(const std::string&, uint64_t) { return {0, 0}; }
+Dropped check(const std::string&, uint64_t, bool (*)(uint64_t)) { return {0, 0}; }
 }
+bool pipelines_stamp_ok(uint64_t stamp) { return stamp == program_cache_stamp(); }
+bool programs_load_at_create() { return false; }
+nvidia_cache_limit::Limit nvidia_limit() { return {}; }
 // (init's conditional read uses the read-result stub; play writes keep the real mapped-file writer)
 #define PipelineCacheFile ReadPart
 #include "pcache_init.inc"
@@ -316,12 +335,6 @@ CacheFiles cache_files() {
         files[e.path().filename().string()] = {std::istreambuf_iterator<char>(in), {}};
     }
     return files;
-}
-// (vk_draw.cpp's forced save as far as pcache_saved_now sees it: nothing under RX_VK_PCACHE_LOAD=0, else the whole cache in
-// the file. The real one is not extracted)
-void pipeline_cache_save(bool) {
-    if (!pcache || pcache_no_save) return;
-    write_file(pcache_path, "FAKE", keys_of(pcache));
 }
 #include "pcache_saved_now.inc"
 
@@ -573,13 +586,15 @@ int run(const std::string& name) {
         CHECK(play_cache.load() == g && destroys == destroyed);
         pcache_built_since_save = 32;   // (as the builds count it, vk_draw.cpp: enough for a save)
         pipeline_cache_save(false);
-        CHECK(wait_for([&] { return destroys.load() == destroyed + 1; }));   // (the generation freed on the save's thread)
+        CHECK(wait_for([&] { return save_threads_finished.load() == 1; }));
+        CHECK(destroys == destroyed + 1);   // (the generation freed on the save's thread)
         PlayCache* g2 = play_cache.load();
         CHECK(g2 != g && g2 && g2->cache);
         CHECK(make(62) == VK_SUCCESS && has(g2->cache, 62) && g2->built == 1);   // (new work goes on, into the next one)
         pcache_built_since_save = 32;
         pipeline_cache_save(false);
-        CHECK(wait_for([&] { return destroys.load() == destroyed + 2; }));
+        CHECK(wait_for([&] { return save_threads_finished.load() == 2; }));
+        CHECK(destroys == destroyed + 2);
         pipeline_cache_save(true);   // (a forced save, Restart now: after the background one; nothing built since, nothing freed)
         CHECK(!g->cache && !g2->cache && destroys == destroyed + 2 && play_cache.load()->cache);
         CHECK(file_keys(pcache_path) == (std::set<uint64_t>{1, 2, 3}));   // (the file as it was)

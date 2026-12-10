@@ -55,8 +55,13 @@ struct HosThread { const char* name; };
 HosThread* cur;
 volatile int hos_control_on;
 void hos_control_log(const char*) {}
-std::string queued;
+std::string queued, console_line;
+static void hos_console_note(const char* line, size_t length) { console_line.assign(line, length); }
+static void hos_err_write(const char* line, size_t length) { std::fwrite(line, 1, length, stderr); }
 static int log_queue(const char* line) { queued = line; return 1; }
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+static void log_write_file(const char*, size_t) { std::abort(); }  // the queue accepted every fixture line
+#endif
 // (host/log_redact.c's, for a player whose home folder is /home/al)
 static size_t hos_log_redact(char* out, size_t cap, const char* line) {
     return longshot_redact_line(out, cap, line, std::strlen(line), "/home/al", "al", 0);
@@ -97,6 +102,7 @@ int main() {
     want(log_level_tag(HOS_LOG_TRACE), "[trace] ", "host: trace");
     host_line(HOS_LOG_INFO, "vk: device %%d", 1);
     want(queued, "[hos host] vk: device 1\n", "host: an info line as it was");
+    want(console_line, queued.c_str(), "console gets the same line as the log queue");
     host_line(HOS_LOG_TRACE, "vk: program %%s", "x");
     want(queued, "[hos host] [trace] vk: program x\n", "host: trace after the thread's tag");
     host_line(HOS_LOG_INFO, "saves: %%s and /run/media/al/SD", "/home/al/Games/Longshot/user");

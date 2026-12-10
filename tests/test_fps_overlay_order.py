@@ -23,7 +23,8 @@ def main():
     a = p.parse_args()
     fn = block(a.source.read_text(encoding="utf-8"), "void menu_record(")
     colour_mode = 2 if "int colour_vision" in fn else 0
-    fixture = f"#define EXPECTED_COLOUR_MODE {colour_mode}\n" + r'''#include <algorithm>
+    has_console_panel = "console_panel_on()" in fn
+    fixture = f"#define EXPECTED_COLOUR_MODE {colour_mode}\n#define HAS_CONSOLE_PANEL {int(has_console_panel)}\n" + r'''#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -53,21 +54,25 @@ void boundary(Bound) { calls += "d"; }
 }
 ui::Ctx ui_ctx(uint32_t, uint32_t) { return {}; }
 void prebake(const ui::Ctx&) { calls += "p"; }
-bool resized = false;
+bool resized = false, show_panel = false;
+bool console_panel_on() { return show_panel; }
+void console_panel_pull() { calls += "l"; }
+void draw_console_panel(ui::Ctx&, bool under_menu) { calls += under_menu ? "C" : "c"; }
 bool prebake_needed(uint32_t, uint32_t) { return resized; }
 void draw_startup(ui::Ctx&) { calls += "s"; }
 void draw_menu(ui::Ctx&) { calls += "m"; }
 void draw_fps(ui::Ctx&, bool under_banner) { calls += under_banner ? "F" : "f"; }
 ''' + fn + r'''
 int main() {
-    for (bool startup : {false, true}) for (bool fps : {false, true}) for (bool menu : {false, true}) for (bool can : {true, false}) {
+    for (bool startup : {false, true}) for (bool fps : {false, true}) for (bool menu : {false, true}) for (bool panel : {false, bool(HAS_CONSOLE_PANEL)}) for (bool can : {true, false}) {
         opts.show_fps = fps;
         open_now = menu;
         startup_on = startup;
         can_draw = can;
+        show_panel = panel;
         calls.clear();
         menu_record(1, 2, 640, 360);
-        if (!startup && !fps && !menu) {   // (nothing shows: no ImGui frame at all, only the reaping; after a resize, one bake)
+        if (!startup && !fps && !menu && !panel) {   // (nothing shows: no ImGui frame at all, only the reaping; after a resize, one bake)
             CHECK(calls == "i");
             calls.clear(), resized = true;
             menu_record(1, 2, 640, 360);
@@ -80,6 +85,7 @@ int main() {
         if (startup) want += "s";
         if (menu) want += "m";
         if (fps && !startup) want += menu ? "F" : "f";
+        if (panel) want += menu ? "lC" : "lc";
         want += "dr";   // (the recorder boundary right before the recording)
         CHECK(calls == want);
     }

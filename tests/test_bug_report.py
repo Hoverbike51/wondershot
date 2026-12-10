@@ -192,14 +192,15 @@ def no_private(files, home, user, game):
 
 def wiring():
     menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-    # (the row: its module's, gpu/vk/menu/bug_report.cpp, #1633; Restart and Quit after it, session.cpp's)
+    # (the row: its module's, gpu/vk/menu/bug_report.cpp, #1633; Restart and Quit follow it without requiring the optional module, session.cpp's)
     module = (ROOT / "gpu" / "vk" / "menu" / "bug_report.cpp").read_text(encoding="utf-8")
     row = module[module.index('.label = "Bug report"'):module.index("menu::last()")]
     for word in ("report.txt", "logs", "picture", "user name", "No saves", "nothing is sent"):
         check(word in row, "the row's help does not say " + word)
     session = (ROOT / "gpu" / "vk" / "menu" / "session.cpp").read_text(encoding="utf-8")
-    check('.key = "bug_report"' in module and session.count('menu::after("bug_report")') == 2 and
-          session.index('"restart"') < session.index('"quit"'), "the row is not the one before Restart")
+    check('.key = "bug_report"' in module and 'menu::last()' in module and
+          'menu::last().order(10)' in session and 'menu::after("restart")' in session and
+          session.index('"restart"') < session.index('"quit"'), "the optional report, Restart and Quit are not ordered")
     check(".on_activate = MENU_HOOK(bug_report_save)" in row and "r.setting->on_activate()" in menu[menu.index("void menu_tick() {"):],
           "A or Enter on the row does not save the report")
     check('.verb = "Save"' in row and menu.count("setting->verb ?") >= 2,

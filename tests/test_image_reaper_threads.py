@@ -6,7 +6,7 @@ create_image's count still holds (destroy_image takes them off), and any free ma
 
 - overlap: 3000 images handed over from one thread while another opens and ends passes and asks the queue back (reap_now):
   no free inside a pass, every image, view, buffer and memory object destroyed once, the counts back to 0;
-- hand-over: with each free taking 2 ms, 40 hand-overs take a fraction of the 80 ms the frees take;
+- hand-over: with the reaper blocked in a free, 40 hand-overs queue without waiting for it;
 - cap: with the frees slow, what the queue holds stays under its cap (an 8th of a 4 GB allowance, 512 MB); the rest is
   destroyed where it was handed over;
 - a pass open: images handed over wait (the queue then is over its cap, as main's dead list waited), reap_now gives nothing,
@@ -37,6 +37,7 @@ FIXTURE = r"""
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -157,7 +158,12 @@ static VkResult vmaBindImageMemory(VmaAllocator, VmaAllocation, VkImage) { retur
 
 /* REAPER */
 
-#define CHECK(c, what) do { if (!(c)) { std::printf("FAIL: %s\n", what); return 1; } } while (0)
+// The extracted reaper is detached and intentionally lives until process exit.
+[[noreturn]] static void finish(int code) {
+    std::fflush(stdout);
+    std::_Exit(code);   // do not destruct the fixture's condition variables while a reaper waits
+}
+#define CHECK(c, what) do { if (!(c)) { std::printf("FAIL: %s\n", what); finish(1); } } while (0)
 
 // (images made for a case: an image, its allocation, 2 views, every 3rd a buffer and its allocation, every 5th a memory object)
 struct Made {   // (a case's own: the record of what was destroyed starts again with it, as its objects may take a past case's addresses)
@@ -275,19 +281,16 @@ int main(int argc, char** argv) {
         CHECK(image_bytes_held == 0 && buffer_bytes_held == 0, "an image's or a buffer's bytes stayed counted");
         CHECK(log_text.find("images are destroyed on a thread of their own") != std::string::npos, "the reaper's start is not logged");
     }
-    {   // (hand-over: 40 images, each free 2 ms: the hand-overs do not wait for the frees)
+    {   // (hand-over: the first free is blocked, but the next 40 hand-overs still return)
         Made m;
-        free_us = 2000;
-        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(plug(m), "the reaper did not take the case's first image");
         for (int i = 0; i < 40; i++) hand_over(m);
-        const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        CHECK(ms < 40, "40 hand-overs waited for the frees (80 ms of them)");
-        CHECK(drained() && all_once(m), "the hand-over case did not drain");
+        CHECK(images_to_reap() == 41 && !freed_on_main, "hand-overs did not queue behind the blocked free");
+        CHECK(unplug(m), "the hand-over case did not drain");
     }
-    {   // (cap: 700 images of 1 MB at once, the frees slow: the queue holds at most its cap, 512 MB; the rest go here)
+    {   // (cap: hold the worker in a free; the queue holds at most 512 MB, then frees here instead)
         Made m;
-        free_us = 500;
-        freed_on_main = 0;
+        CHECK(plug(m), "the reaper did not take the case's first image");
         uint64_t most = 0;
         for (int i = 0; i < 700; i++) {
             hand_over(m);
@@ -297,8 +300,7 @@ int main(int argc, char** argv) {
         }
         CHECK(most <= 512 * kMB + 2 * kMB, "the queue held more than its cap");
         CHECK(freed_on_main > 0, "past its cap nothing was destroyed where it was handed over");
-        CHECK(drained() && all_once(m), "the cap case did not drain");
-        CHECK(image_bytes_held == 0 && buffer_bytes_held == 0, "the cap case left bytes counted");
+        CHECK(unplug(m), "the cap case did not drain");
     }
     {   // (a pass open: what is handed over waits, past the cap too; reap_now gives nothing; all of it goes once the pass ends)
         Made m;
@@ -344,7 +346,7 @@ int main(int argc, char** argv) {
         CHECK(unplug(m), "the ledgers' reap_now case did not drain");
     }
     std::printf("image reaper, on threads: ok\n");
-    return 0;
+    finish(0);
 }
 """
 

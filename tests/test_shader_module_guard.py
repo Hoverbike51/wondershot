@@ -12,7 +12,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+# The production structured-exception wrapper requires Clang's SEH syntax.
+RUN_ALL_ARGS = ["--cxx", "clang++"]
 RUN_ALL_SKIP = {"linux": "Windows structured exceptions"}
 
 

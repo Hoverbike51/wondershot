@@ -31,8 +31,12 @@ def main():
         raise SystemExit("a vertex set remembers an empty size as empty")
     if "gpu_bind_stamp() == vstamp" not in draw:
         raise SystemExit("a vertex set is remembered across a mirror")
-    if draw.count("bind_index(") != 3:
-        raise SystemExit("an indexed draw binds its index buffer on its own")
+    # Quads, indexed indirect draws, and the two direct indexed paths
+    # (rebased offset and fallback) must all use the central binding helper.
+    expected = ("bind_index(cmd, cur->stream, at6, VK_INDEX_TYPE_UINT32);",
+                "bind_index(cmd, ib.buffer, 0, itype);")
+    if any(draw.count(call) != 1 for call in expected) or draw.count("bind_index(cmd, ib.buffer, ib.offset, itype);") != 2:
+        raise SystemExit("an indexed draw no longer binds the correct index buffer through bind_index")
     bound = block(source, "void bind_index(")
     if bound.index("index_bind_same(") > bound.index("vkCmdBindIndexBuffer("):
         raise SystemExit("an index buffer is bound before checking it is already bound")

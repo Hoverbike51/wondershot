@@ -35,7 +35,8 @@ class CloneLlvmMingw(unittest.TestCase):
             (tmp / "llvm-mingw" / "bin").mkdir(parents=True)
             if compiler:
                 (tmp / "llvm-mingw" / "bin" / CLANG).write_bytes(b"")
-            shutil.copy(ROOT / "tests" / "run_all.py", tmp / "tests" / "run_all.py")
+            for name in ("run_all.py", "compiler_command.py"):
+                shutil.copy(ROOT / "tests" / name, tmp / "tests" / name)
             (tmp / "tests" / "test_probe.py").write_text(PROBE, encoding="utf-8")
             out = tmp / "seen.txt"
             env = {k: v for k, v in os.environ.items()

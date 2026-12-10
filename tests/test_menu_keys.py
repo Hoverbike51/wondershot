@@ -133,6 +133,7 @@ static struct {
     void (*audio_output_select)(const char*);
     void (*monitor_select)(const char*);
     int (*binding)(int, int, int);
+    int (*pad_wanted)(int, char*, size_t) = nullptr;
 } queue_host{40, bind_test, take_key_press, nullptr, nullptr, nullptr, nullptr, binding_test}, *host;
 
 static bool keyboard_toggle(int mode, int key, bool queued, bool has_focus = true) {
@@ -208,6 +209,8 @@ static bool tick_key(const Options& o, int key, bool queued, bool open_before, b
     page = 0, listening = 0, changed = false, tune_mode = false;
     const bool tune_down = compact_key_held;
     auto later = [] {};
+    struct { int pressed = 0; } ptr;  // Pointer buttons are covered separately; no click in this keyboard tick.
+    constexpr int HOS_MOUSE_RIGHT = 2;
     // ESC_BLOCK
     CHECK(changed == (open_now.load() != open_before) && page == 0 && listening == 0);
     // (a menu Esc opens is the full menu, or the compact bar with its key held, as with Insert and F1)
@@ -258,7 +261,6 @@ static std::string monitor_want, monitor_saved_name;
 static std::string output_id_key(const char* text) { return text; }
 static std::string output_name_key(const char* text) { return text; }
 [[maybe_unused]] static uint64_t auto_for = 0, auto_tuned = 0;   // (the Quality preset Auto (this PC)'s fingerprints, which save() writes)
-static struct { int steps = 0; bool went_down = false; } auto_tuning;   // (and its tuning's steps)
 static std::string mic_key(const char* name) { return name; }
 static void mic_tell_host() {}
 static int rumble_step(int v) { return v; }
@@ -276,6 +278,13 @@ static bool env_holds(const int*) { return false; }
 static Out player_custom_output{};
 static Out output_at(int) { return {1280, 800}; }
 static int aspect_started, ultrawide_read;
+static std::recursive_mutex options_save_mu;
+static int aspect_window_value() { return -1; }
+constexpr int HOS_WONDER_WINDOW_ASPECT = 2;
+static bool yoshi_key(const char*) { return false; }
+static bool yoshi_transient(const int*) { return false; }
+static void yoshi_save(FILE*) {}
+static bool yoshi_load_line(const char*, const char*) { return false; }
 static bool aspect_follows_host(int) { return true; }
 namespace gpu_choice { struct Card {}; static std::string card_id(const std::vector<Card>&, int) { return {}; } }
 static std::vector<gpu_choice::Card> gpu_device_cards;
@@ -283,6 +292,8 @@ static bool gpu_card_missing;
 static bool can_bind() { return host && host->binding; }
 static void logf(const char*, ...) {}
 static void apply_sprint_layout(bool) {}
+static int pad_set() { return HOS_BIND_PAD; }
+static bool ctl_keyboard() { return true; } // This fixture exercises resetting keyboard-player controls.
 // SAVE
 static void reset_controls() {
     // RESET_CONTROLS
@@ -293,7 +304,7 @@ static int reload() {
     opts = Options{};
     mic_want.clear();
     bool has_options = false;
-    [[maybe_unused]] bool has_memory_budget = false;
+    [[maybe_unused]] bool has_low_end_mode = false, old_weak_laptop_mip_trim = false;
     [[maybe_unused]] bool has_output = false;   // (menu_init's: an output_res= line read)
     // LOAD_OPTIONS
     CHECK(has_options);
@@ -405,7 +416,7 @@ def main():
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     toggle_option = (re.search(r"if \(id == HOS_OPT_HOLD_TOGGLE\) return opts.hold_toggle;", replay).group(0) + "\n" +
                      re.search(r"if \(id == HOS_OPT_SPRINT_TOGGLE\)\s*return [^;]+;", replay).group(0))
-    reset_start = tick.index("                        host->bind(HOS_BIND_PAD, -1, 0, 0);")
+    reset_start = tick.index("                        host->bind(pad_set(), -1, 0, 0);")
     reset_controls = tick[reset_start:tick.index("\n                    }", reset_start)]
     keyboard = (KEYBOARD.replace("// OPTIONS", options.group(0)).replace("// TX_MENU_SHORTCUT", tx)
                 .replace("    // KEY_POLL", key_poll).replace("    // ESC_BLOCK", esc_block)

@@ -23,9 +23,11 @@ def main():
 #include <map>
 #include <mutex>
 #include <vector>
+#include "import_reach.h"
 
 struct Pool { uint64_t lo, hi, memory; };
 std::map<uint64_t, Pool> imported;
+import_reach::Reach live_reach;
 std::deque<decltype(imported)::node_type> retired_pools, evicted_pools;
 std::mutex pools_mu, bg_mu;
 std::map<uint64_t, uint64_t> bg_inflight;
@@ -36,6 +38,13 @@ std::deque<DeadImport> dead_imports;
 
 int main() {
     imported.emplace(0x2000, Pool{0x2000, 0x5000, 1});
+    live_reach.add(0x3000);
+    // The closest starting pool can end before the query, but the larger one still reaches it.
+    imported.emplace(0x3000, Pool{0x3000, 0x3500, 2});
+    live_reach.add(0x500);
+    assert(memory_guest_imported(0x4000, 0x4800));
+    imported.erase(0x3000);
+    live_reach.remove(0x500);
     auto check = [] {
         assert(!memory_guest_imported(0x1000, 0x2000));
         assert(!memory_guest_imported(0x5000, 0x6000));
@@ -46,6 +55,7 @@ int main() {
     };
     check();
     retired_pools.push_back(imported.extract(0x2000));
+    live_reach.remove(0x3000);
     check();
     evicted_pools.swap(retired_pools);
     check();
@@ -58,7 +68,7 @@ int main() {
         cpp = Path(tmp) / "check.cpp"
         exe = Path(tmp) / "check.exe"
         cpp.write_text(fixture, encoding="utf-8")
-        subprocess.run([args.cxx, "-std=c++17", str(cpp), "-o", str(exe)], check=True)
+        subprocess.run([args.cxx, "-std=c++20", "-I", str(ROOT / "gpu/vk"), str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], cwd=tmp, check=True)
 
 

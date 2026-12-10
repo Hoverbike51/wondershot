@@ -1,5 +1,6 @@
 """Run the production cap selection and native interval with fake options; no game or OS sleeps."""
 import argparse
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -25,13 +26,19 @@ def main():
     selection = selection[:selection.index(block(vi, "static int fps_max(void) {")) + len(block(vi, "static int fps_max(void) {"))]
     interval = block(vi, "int hos_vi_native_interval(")
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
-    cap_enum = block(api, "enum { HOS_OPT_FPS_CAP") + ";"
+    cap_enum = "\n".join(re.findall(r"enum \{ HOS_OPT_[^}]*\};", api))
     fixture = r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 typedef void Ctx;
+/* No guest named-event manager in this timing fixture. */
+static uint64_t recomp_load64(Ctx *ctx, uint64_t addr) { (void)ctx; (void)addr; return 0; }
+static volatile int wonder_online_hold;
+void rx_option_set(int id, int value) { (void)id; (void)value; }
+
+#define GP(a) ((const char *)(uintptr_t)(a))
 CAP_ENUM
 static int chosen, env_reads, movie_reads, ini_reads, per_frame = 1;
 static int64_t now = 1000000000LL;

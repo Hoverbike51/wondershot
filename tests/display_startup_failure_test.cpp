@@ -24,6 +24,14 @@ static char** game_argv;
 static int hos_posix_window[4];
 [[maybe_unused]] static HANDLE renderer_up;
 static void* window;
+static uint64_t wonder_window_pixels;
+static volatile uint64_t wonder_live_pixels;
+constexpr int HOS_WONDER_WINDOW_ASPECT = 99;
+int hos_ini_option(const char*, int fallback) { return fallback; }
+static void hos_sdl_pixel_size(void*, int* w, int* h) { *w = 1280; *h = 720; }
+struct dl_phdr_info;
+static int install_x11_io_handler(dl_phdr_info*, size_t, void*) { return 0; }
+static void dl_iterate_phdr(int (*)(dl_phdr_info*, size_t, void*), void*) {}
 float hos_aspect_ratio = 16.0f / 9;
 static std::string mode;
 static unsigned loads, inits, windows, threads, offscreen, signals, sleeps, flushes, waited, prepares;
@@ -109,6 +117,7 @@ static void WaitForSingleObject(HANDLE h, unsigned timeout) {
     ++waited;
 }
 static void load_longshot_env() {}
+static void hos_profiling_env() {}
 static void hos_game_layout() {}   // (host/game_layout.c: the game folder's cache/ and logs/)
 static void hos_options_choose(int, char**) {}   // (host/options_path.c: the settings file, in the user folder)
 static void driver_cache_room() {}   // (host/hos_main.c: the drivers' shader caches' size, #2033)

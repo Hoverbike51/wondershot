@@ -8,6 +8,7 @@ python -I -B tests/test_thinlto_tls.py [--cxx clang++] [--source-ref <commit>]
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -124,6 +125,7 @@ def main():
     parser.add_argument("--source-ref", help="read production sources from this git revision instead of the working tree")
     args = parser.parse_args()
     header = state_header(source("gpu/vk/vk_recorder.h", args.source_ref), source("gpu/vk/vk_internal.h", args.source_ref))
+    cc_version = subprocess.run([args.cxx, "--version"], check=True, capture_output=True, text=True).stdout
     with tempfile.TemporaryDirectory(prefix="longshot-thinlto-tls-") as directory:
         path = Path(directory)
         (path / "state.h").write_text(header, encoding="utf-8")
@@ -131,7 +133,12 @@ def main():
         (path / "vk_new.h").write_text(source("gpu/vk/vk_new.h", args.source_ref), encoding="utf-8")
         for name, text in (("a.cpp", A), ("b.cpp", B), ("main.cpp", DRIVER)):
             (path / name).write_text(text, encoding="utf-8")
-        for mode, flags in (("native", []), ("thin", ["-flto=thin", "-fuse-ld=lld"])):
+        modes = [("native", [])]
+        if re.search(r"\bclang version\b", cc_version, re.IGNORECASE):
+            modes.append(("ThinLTO", ["-flto=thin", "-fuse-ld=lld"]))
+        else:
+            print("SKIP ThinLTO: requires native Clang with LLD; native checks still run")
+        for mode, flags in modes:
             print(f"---- {mode}: {args.source_ref or 'working tree'}", flush=True)
             common = [args.cxx, "-std=c++20", "-O2", "-pthread", *flags]
             objects = []
@@ -142,7 +149,8 @@ def main():
             exe = path / (mode + ".exe")
             subprocess.run([*common, *(["-static"] if os.name == "nt" else []), *objects, "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=15)
-    print("PASS: native/ThinLTO production cross-TU TLS identity, thread isolation and Enc exit drain")
+    print("PASS: " + "/".join(mode for mode, _ in modes) +
+          " production cross-TU TLS identity, thread isolation and Enc exit drain")
 
 
 if __name__ == "__main__":

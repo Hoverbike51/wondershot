@@ -101,8 +101,12 @@ def check_source():
     # (the binds are not waited for on the CPU: every submission of recordings waits for them on the GPU, and unbound memory is
     # freed once the binds' timeline has passed it)
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    if replay.count("if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;") != 3:
-        raise SystemExit("vk_replay.cpp: a submission of recordings (the flush, an upload chunk, a submit) does not wait for the sparse binds")
+    wait = "if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;"
+    for submit in ("void queue_flush_locked() {", "void submit_recording(Recording& r,", "void part_submit(const PartSubmit& s) {",
+                   "bool replay_flush_upload(VkCommandBuffer cur) {"):
+        body = block(replay, submit)
+        if wait not in body or not body.index(wait) < body.find("vkQueueSubmit2("):
+            raise SystemExit(f"vk_replay.cpp: {submit} does not wait for sparse binds on its GPU submission")
     binds = block(mem, "bool sparse_bind_infos(")
     need(binds, ["si.pSignalSemaphores = &sparse_tl;", "vkQueueBindSparse(dev.queue, 1, &si, VK_NULL_HANDLE)"], "sparse_bind_infos()")
     if "vkWaitSemaphores(" in binds:

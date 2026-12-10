@@ -2572,7 +2572,7 @@ void draw_options(ui::Ctx& c) {
         hits.add(x, 0, x + tw[i], hh, menu_hit::kTab, i);
         x += tw[i];
     }
-    {   // (the banner's left: the Longshot logo and its name, a little larger than the tabs' ink; at Small and Medium smaller
+    {   // (the banner's left: the Wondershot name, a little larger than the tabs' ink; at Small and Medium smaller
         // until it fits, at Large at its size or not at all, as the version)
         const float room = (c.w - total) * 0.5f - 60 * s - c.safe, px = 24 * s;
         float aspect = 1;

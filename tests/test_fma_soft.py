@@ -62,7 +62,7 @@ def generate(cxx, tmp, flags):
     """a64_fpx.h, a64_suyu.h and a64_suyu.c, by the generators the lift runs (a64emit built into tmp)"""
     dll = os.path.join(tmp, "a64emit.dll" if os.name == "nt" else "liba64emit.so")
     fpx.build([cxx, "-std=c++20", "-O0", "-shared", "-Wno-everything", "-o", dll, os.path.join(KIT, "lift", "a64emit.cpp")]
-              + flags + ([] if os.name == "nt" else ["-fPIC"]), "a64emit")
+              + flags + fpx.a64emit_link_flags(cxx), "a64emit")
     import build_emit
     build_emit.build = lambda force=False: dll   # (not a64emit.dll beside the source)
     import a64_lift

@@ -54,9 +54,14 @@ class FolderTests(unittest.TestCase):
                                                    "a": SimpleNamespace(fsr=False, no_fsr=False, update=None, fetch_fsr_runtime=False)})
             self.assertEqual((out / "longshot").read_bytes(), (ROOT / "builder" / "linux" / "longshot-folder").read_bytes())
             self.assertTrue((out / "longshot").stat().st_mode & stat.S_IXUSR)
-            self.assertEqual(sorted(p.name for p in out.iterdir()), ["bin", "image.bin", "longshot"])
+            self.assertEqual(sorted(p.name for p in out.iterdir()), [make_game.INSTALLED_NOTE, "bin", "image.bin", "longshot"])
             self.assertEqual(sorted(p.name for p in (out / "bin").iterdir()), sorted(make_game.BESIDE))
-            self.assertEqual((out / "bin" / "longshot").read_bytes(), b"new longshot")
+            executable = out / "bin" / "longshot"
+            self.assertEqual(executable.read_bytes(), b"new longshot")
+            self.assertEqual(make_game.read_installed(str(out))["bin/longshot"], {
+                "sha1": make_game.file_sha1(executable),
+                "stat": make_game.installed_stat(executable.stat()),
+            })
 
     def test_the_sysroot_path_is_not_part_of_an_object_key(self):
         import build

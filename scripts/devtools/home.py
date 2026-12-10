@@ -272,8 +272,10 @@ def bases_held(bases_dir):
                     busy = os.path.join(d, n, packs.BUSY)
                     try:
                         with open(busy, encoding="utf-8") as f:
-                            if f.read().strip() == token:
-                                os.remove(busy)
+                            owned = f.read().strip() == token
+                        # Windows cannot unlink this marker while the read handle is open.
+                        if owned:
+                            os.remove(busy)
                     except OSError:
                         pass
 

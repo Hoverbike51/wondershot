@@ -109,6 +109,7 @@ static int fixture_raise(int sig) {
 }
 #define signal fixture_signal
 #define raise fixture_raise
+#include "signal_context.h"
 /* POSIX_ADAPTER */
 #undef signal
 #undef raise
@@ -144,6 +145,13 @@ void hos_backtrace(void) {}
 void hos_hostcall_stats(void) {}
 /* (host/log_redact.c's, as it is for a run with no home folder in its lines) */
 static size_t hos_log_redact(char *out, size_t cap, const char *line) { snprintf(out, cap, "%s", line); return strlen(out); }
+/* Console tail is covered by its own fixture; this fixture captures stderr. */
+void hos_console_note(const char *line, size_t n) { (void)line; (void)n; }
+void hos_err_write(const char *line, size_t n) { (void)fwrite(line, 1, n, stderr); fflush(stderr); }
+#ifdef _WIN32
+/* This fixture has no dedicated runtime log handle; the diagnostics go to stderr. */
+static void log_write_file(const char *line, size_t n) { (void)line; (void)n; }
+#endif
 /* HOS_LOG */
 /* HOS_FATAL */
 void rx_close_asked(void) {}
@@ -184,6 +192,7 @@ int main(int argc, char **argv) {
 #endif
     hos_crash_record_start(argv[1], "fixture-v1-g1234", argc > 3 ? argv[3] : NULL);
     fprintf(stderr, "[hos host] longshot fixture-v1-g1234\n[hos host] run_id: %s\n", hos_report_run_id());
+    fflush(stderr); /* Fault/TerminateProcess cases cannot rely on CRT shutdown to drain the banner. */
     hos_crash_record_log_notes();
     hos_crash_record_log_notes(); /* any deletion warning is emitted once only */
     if (fail_storage || !strcmp(mode, "read-only")) { assert(!ready); hos_crash_clean_end(); return 0; }
@@ -289,8 +298,15 @@ int main(int argc, char **argv) {
         assert(reset_file(marker) && write_file(marker, &session, sizeof session) && durable(marker));
         close_file(staging); staging = NO_FILE;
         if (!strcmp(mode, "published-marker")) assert(publish(staging_path, "crash", epoch_now(), session.pid));
-        /* Deliberately imitate termination between the durable record and cleanup. */
-        ExitProcess(3);
+        /* Deliberately imitate termination between the durable record and cleanup.
+           Windows ExitProcess notifies DLLs and some CRTs run cleanup then. A
+           process killed in the middle of publication cannot run that cleanup. */
+#ifdef _WIN32
+        TerminateProcess(GetCurrentProcess(), 3);
+        abort(); /* No normal cleanup if TerminateProcess unexpectedly fails. */
+#else
+        _exit(3);
+#endif
     }
     if (!strcmp(mode, "crash") || !strcmp(mode, "signal") || !strcmp(mode, "abort") || !strcmp(mode, "heap")) {
         SetUnhandledExceptionFilter(report_crash);

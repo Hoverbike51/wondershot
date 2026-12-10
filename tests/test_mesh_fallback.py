@@ -208,7 +208,11 @@ def main():
         raise SystemExit("the fallback still makes a record and payload pair for every program")
     if "fallback_buffers()[&p]" in draw:
         raise SystemExit("the fallback buffers are still keyed by the program")
-    if "(!p.fallback || dw().prog == &p)" not in draw or "out.prog = &p;" not in draw:
+    draw_body = block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
+    if ("const bool need_writer = p.fallback || native_ui;" not in draw_body
+            or "(!need_writer || dw().prog == &p)" not in draw_body
+            or "build_descriptors(s, p)" not in block(draw_body, "if (!same_desc) {")
+            or "out.prog = &p;" not in block(draw, "void build_descriptors(const NvnState& s, const Program& p) {")):
         raise SystemExit("a fallback draw reusing its descriptors after a dispatch pushes the dispatch's at the compute bind point")
     if "VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT" not in VMA.read_text(encoding="utf-8"):
         raise SystemExit("the allocator does not make the fallback's buffers addressable")
@@ -222,7 +226,7 @@ def main():
     if "if (p.fallback && (st.vk_stage & (VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_TASK_BIT_EXT |" \
             not in graphics:
         raise SystemExit("build_graphics leaves out the task and mesh stages of native mesh programs too")
-    if "dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);" not in draw:
+    if "dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p, pause_clip);" not in draw:
         raise SystemExit("a fallback draw does not use the mesh program's topology")
     if "return p.fallback ? p.fallback_topology : drawn;" not in draw or "topo = pipeline_topology(p, topo);" not in draw:
         raise SystemExit("the fallback's points, lines or triangles are not used")

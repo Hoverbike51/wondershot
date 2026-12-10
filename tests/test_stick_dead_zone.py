@@ -72,7 +72,7 @@ def main():
     check(row is not None, "the Insert menu has no Stick dead zone row (0 to 5)")
     check(row.group(0).rstrip().endswith("nullptr, false, true},"),
           "the row is not preset_exempt: changing the dead zone would set the quality preset to Custom")
-    check("| | Stick dead zone | Default (24%), 5%, 10%, 15%, 20%, 30% | Default (24%) |" in settings,
+    check(re.search(r"^\|\s*\| Stick dead zone \| Default \(24%\), 5%, 10%, 15%, 20%, 30% \| Default \(24%\) \|$", settings, re.M),
           "docs/user/graphics-and-controls.md's settings table has no Stick dead zone row")
 
     c = r'''#include <stdint.h>
@@ -135,6 +135,7 @@ enum MenuTab { TAB_CONTROLS };
 struct Options { int output_res = 0, vsync = 0, resolution = 0, fps_cap = 0, upscale = 0, dlss = 0, dlss_pre_bloom = 0, handheld = 0, ultrawide = 0, stick_dead_zone = 0, game_lang = 0, audio_output = 0, vibration = 0, rumble = 0; } opts;   // (renamed rows and the Vibration rows retain their keys by value)
 int monitor_pick; // Only needed by the extracted ini_key(); this fixture exercises stick thresholds.
 static int parse_output(const char* text) { return atoi(text); }   // (the Output row's own parse: not what this checks)
+static bool yoshi_transient(const int*) { return false; } // The only row in this fixture is Stick dead zone.
 static int aspect_window_value() { return -1; }
 constexpr int HOS_WONDER_WINDOW_ASPECT = 2;
 ''' + block(menu, "struct Row {") + ";\n" + block(menu, "const char* tx_stick_dead_zone(") + "\n" + \

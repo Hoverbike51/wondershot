@@ -44,6 +44,10 @@ HARNESS = r"""
 #include <unordered_set>
 #include <vector>
 #include "pcache_stamp.h"
+// Mirror the seek alias provided by host/posix/windows.h in the renderer.
+#ifndef _WIN32
+#define _fseeki64 fseeko
+#endif
 
 static const char* g_dir = nullptr;
 static uint64_t translator_stamp() { return TRANSLATOR; }

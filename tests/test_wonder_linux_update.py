@@ -10,6 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+RUN_ALL_MODULES = ["zstandard"]  # the synthetic NUP fixtures used by the relink tests
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("linux_builder", ROOT / "builder/linux/wondershot.py")
 app = importlib.util.module_from_spec(spec)

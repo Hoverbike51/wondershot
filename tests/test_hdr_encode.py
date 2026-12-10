@@ -79,7 +79,7 @@ def glsl_functions(text, names, consts):
 def check_grading():
     # (the row: 50 to 200%, 100% (none) out of the box, kept in the options file as hdr_contrast, its name's key)
     menu = (VK / "menu" / "hdr.cpp").read_text(encoding="utf-8")   # (the HDR rows' module, #1633)
-    if not re.search(r'\.key = "hdr_contrast", .label = "HDR contrast",.*?\.value = &opts\.hdr_contrast, \.lo = 50, \.hi = 200, '
+    if not re.search(r'\.key = "hdr_contrast", .label = "Contrast",.*?\.value = &opts\.hdr_contrast, \.lo = 50, \.hi = 200, '
                      r'\.step = 5,.*?\.text = menu_text::percent\}', menu, re.S) or \
             '"%d%%"' not in (VK / "menu_module.h").read_text(encoding="utf-8") or \
             "int hdr_contrast = 100;" not in (VK / "vk_menu.h").read_text(encoding="utf-8"):
@@ -95,9 +95,12 @@ def check_grading():
         sys.exit("FAIL: hdr_encode.comp's push constants %s are not the 48 bytes framegen_hdr pushes" % shader)
     main = text[text.index("void main()"):]
     # (Native at 100% contrast and exposure 1: the game's PQ codes written as they are, before any decode or encode)
-    through = main.index("if (pc.mode >= 0.5 && pc.contrast == 1.0 && pc.exposure == 1.0 && !cv_enabled(int(pc.colour_vision))) {")
+    wonder = main.index("if (pc.mode >= 1.5)")
+    if "imageStore(dst, at, vec4(pq(wonder_nits(c)), 1.0));\n        return;" not in main[wonder:wonder + 200]:
+        sys.exit("FAIL: Wonder's linear float picture does not get its own PQ conversion")
+    through = main.index("if (pc.mode >= 0.5 && pc.mode < 1.5 && pc.contrast == 1.0 && pc.exposure == 1.0 && !cv_enabled(int(pc.colour_vision))) {")
     if "imageStore(dst, at, vec4(c, 1.0));\n        return;" not in main[through:through + 200] or \
-            through > main.index("pq_decode(c)"):
+            not wonder < through < main.index("pq_decode(c)"):
         sys.exit("FAIL: hdr_encode.comp does not pass Native's PQ codes through as they are at 100% contrast")
     for line in ("if (y > 1e-6 && (pc.contrast != 1.0 || pc.exposure != 1.0)) {",
                  "const float top = pc.peak / pc.white;",

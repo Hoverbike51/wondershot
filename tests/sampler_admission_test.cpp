@@ -116,8 +116,10 @@ uint64_t vk_timeline_completed() { return gpu_done; }
 uint64_t vk_retirement_value() { return next_signal; }
 void samplers_changed() { generation++; }   // (vk_bank.cpp: moves sampler_registrations_generation)
 unsigned limit_failures = 0;   // (creations the driver refused for its maxSamplerAllocationCount, as NVIDIA's does)
+std::mutex driver_mu;
 std::unordered_map<VkSampler, uint64_t> last_use;   // (the recording that last took each sampler, by use() below)
 VkResult vkCreateSampler(VkDevice, const VkSamplerCreateInfo* ci, const VkAllocationCallbacks*, VkSampler* out) {
+    std::lock_guard lock(driver_mu);
     creates++;
     *out = garbage ? reinterpret_cast<VkSampler>(uintptr_t(0xdead)) : VK_NULL_HANDLE;
     const uint32_t most = dev.props.limits.maxSamplerAllocationCount;   // (0: the existing cases' device, no limit modelled)
@@ -143,6 +145,7 @@ VkResult vkCreateSampler(VkDevice, const VkSamplerCreateInfo* ci, const VkAlloca
     return VK_SUCCESS;
 }
 void vkDestroySampler(VkDevice, VkSampler sampler, const VkAllocationCallbacks*) {
+    std::lock_guard lock(driver_mu);
     if (!sampler) return;   // (Vulkan permits null destruction; a non-null error output is still undefined)
     if (auto u = last_use.find(sampler); u != last_use.end()) {   // (destroyed only once the GPU is past every recording that took it)
         assert(u->second <= gpu_done); last_use.erase(u);
@@ -156,7 +159,11 @@ struct DescWriter { std::vector<VkWriteDescriptorSet> writes; } descriptor_write
 DescWriter& dw() { return descriptor_writes; }
 struct Pushed;
 std::array<Pushed, 2>& pushed();
-struct Recording { VkDescriptorPool pool{}; std::vector<VkDescriptorPool> extra; } recording;
+struct Recording {
+    VkDescriptorPool pool{};
+    std::vector<VkDescriptorPool> extra;
+    uint32_t pool_sets = 0, pool_descs[6] = {};
+} recording;
 Recording* cur = &recording;
 std::atomic<uint64_t> pools_extra{0};
 bool g_fine = false;
@@ -228,11 +235,11 @@ struct Worker {
     void join() { std::unique_lock l(m); cv.wait(l, [this] { return !busy; }); }
     ~Worker() { { std::lock_guard l(m); quit = true; } cv.notify_all(); t.join(); }
 };
-// A draw's sampler for id in the recording that will signal next_signal: checked under the replay's lock (the fake driver's tables
-// change under it), its own key's (lod_per_id), and noted as used by that recording
+// A draw's sampler for id: lock the fake driver's map independently of renderer locks.
+// Validate its key and record the submission that used it.
 VkSampler use(int id) {
     const VkSampler s = get(id);
-    std::lock_guard g(replay_mu);
+    std::lock_guard g(driver_mu);
     valid(s); assert(live.at(s).ci.minLod == id / 64.0f);
     last_use[s] = next_signal;
     return s;
@@ -241,7 +248,7 @@ VkSampler use(int id) {
 // renderer's room is 60 of them (80 less a quarter for its other samplers), retiring from 45. vkDestroySampler above checks no
 // sampler goes before the GPU is past the last recording that took it
 bool limit_case(const std::string& test) {
-    if (test == "limit") {   // (300 recordings on two threads, each drawing with 10 samplers every recording uses and 20 of a window
+    if (test == "limit") {   // (300 recordings alternating the recording thread, each with 10 samplers every recording uses and 20 of a window
         // that moves 5 a recording: 1525 in all. The GPU 2 recordings behind)
         lod_per_id = true; dev.props.limits.maxSamplerAllocationCount = 80;
         Worker worker;
@@ -251,7 +258,11 @@ bool limit_case(const std::string& test) {
                 for (int id = 0; id < 10; id++) use(id);
                 for (int id = 100 + 5 * (int)r; id < 120 + 5 * (int)r; id++) use(id);
             };
-            worker.start(draws); draws(); worker.join();
+            // The renderer serializes recordings (parallel replay was
+            // removed). Exercise both threads' caches without fabricating
+            // concurrent access to the renderer-owned sampler book.
+            if (r & 1) { worker.start(draws); worker.join(); }
+            else draws();
             frame_no++;   // (a present)
         }
         // (each made once: none retired while recordings still drew with it, the 10 of every recording kept throughout)

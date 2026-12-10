@@ -20,6 +20,7 @@ class CompilerIntegrityTests(unittest.TestCase):
         self.tools.mkdir()
         self.files = {'bin/clang.exe': b'compiler', 'bin/clang++.exe': b'cxx', 'bin/llvm-ar.exe': b'archiver'}
         hashes = {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()}
+        self.enterContext(patch.object(w, 'LINUX', False))  # this fixture exercises the Windows tool archive
         self.enterContext(patch.object(w, 'LLVM_ESSENTIALS', hashes))
         self.enterContext(patch.object(w, 'lock_tools', return_value=[('llvm-mingw', w.LLVM_ARCHIVE_SHA256, 100, 'llvm-mingw', 'pinned', ['https://example.invalid'])]))
         self.enterContext(patch.object(w, 'MARKERS', {'llvm-mingw': 'bin/clang.exe'}))

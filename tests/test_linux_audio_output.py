@@ -97,7 +97,7 @@ def main():
             c = folder/(name+'.c')
             exe = folder/(name+('.exe' if sys.platform=='win32' else ''))
             c.write_text(text, encoding='utf-8')
-            command = [args.cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT/'host'), str(c), '-o', str(exe)]
+            command = [args.cc, '-std=c11','-D_CRT_SECURE_NO_WARNINGS', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT/'host'), str(c), '-o', str(exe)]
             subprocess.run(command, check=True, timeout=90)
             for version in (('2', '3') if name=='sdl' else ('metadata',)):
                 subprocess.run([str(exe), version], check=True, timeout=20)

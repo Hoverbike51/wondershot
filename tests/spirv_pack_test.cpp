@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 static int failures = 0;
@@ -134,8 +135,15 @@ int main(int argc, char** argv) {
             std::fwrite(&other, 4, 1, f);
             std::fclose(f);
         }
-        std::vector<uint32_t> got(a.size());
-        CHECK(!s.read(at, a.size(), hash(a), got.data()));   // (the words are not the hash's)
+        // Read through a fresh thread's handle: a stdio buffer that predates the external
+        // write may still supply old bytes (e.g. fseeko can reuse buffers on glibc).
+        bool read_corrupt = true;
+        std::thread reader([&] {
+            std::vector<uint32_t> got(a.size());
+            read_corrupt = s.read(at, a.size(), hash(a), got.data());
+        });
+        reader.join();
+        CHECK(!read_corrupt);   // (the words are not the hash's)
         const int64_t again_at = s.put(a.data(), a.size());
         CHECK(again_at > at && reads(s, again_at, a));   // (written again, at a place of its own)
         s.close();

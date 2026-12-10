@@ -28,6 +28,9 @@ struct {
     std::vector<VkImageView> swap_views{17};
 } dev;
 std::atomic<bool> present_native_pq{false};
+#ifdef TEST_WONDER_HDR
+std::atomic<bool> present_wonder_hdr{false};
+#endif
 struct Host { float (*aspect_ratio)(); };
 float ratio = 43.0f / 18.0f;
 int aspect_calls = 0;
@@ -37,7 +40,7 @@ struct { int upscale = 0, sharpness = 0, framegen = 0, hdr_contrast = 100; } opt
 std::atomic<uint32_t> present_kind{0};
 bool scaled = false;
 bool encoded = false;
-int hdr_calls = 0, scale_calls = 0, hdr_colour = 0;
+int hdr_calls = 0, scale_calls = 0, hdr_colour = 0, hdr_input_mode = 0;
 #ifdef TEST_COLOUR_VISION
 int colour_mode = 0, corrections = 0;
 VkImageView corrected_view = 0;
@@ -62,8 +65,9 @@ void vkCmdClearColorImage(int, VkImage, int, const VkClearColorValue*, int, cons
 void image_barrier(int, VkImage, int, int) {}
 void full_barrier(int) {}
 VkImageView framegen_scaled_view() { return 19; }
-VkImage framegen_hdr(int, VkImageView, uint32_t, uint32_t, const int*, uint32_t, uint32_t, bool, int mode = 0) {
-    hdr_colour = mode;
+VkImage framegen_hdr(int, VkImageView, uint32_t, uint32_t, const int*, uint32_t, uint32_t, int input_mode, int colour = 0) {
+    hdr_input_mode = input_mode;
+    hdr_colour = colour;
     ++hdr_calls;
     return encoded ? 29 : VK_NULL_HANDLE;
 }
@@ -133,6 +137,14 @@ int main(int argc, char** argv) {
     if (enabled) CHECK(messages.back().find("route=hdr") != std::string::npos);
     opts.hdr_contrast = 150; present(1, 4096, 2160, crop); CHECK(hdr_calls == before_native_pq + 2);   // (graded)
     opts.hdr_contrast = 100;
+#ifdef TEST_WONDER_HDR
+    const int before_wonder_scale = scale_calls, before_wonder_hdr = hdr_calls;
+    present_native_pq = false;
+    present_wonder_hdr = true;
+    present(1, 4096, 2160, crop);
+    CHECK(hdr_calls == before_wonder_hdr + 1 && hdr_input_mode == 2 && scale_calls == before_wonder_scale);
+    present_wonder_hdr = false;
+#endif
     dev.hdr = false; present_native_pq = false; encoded = false;
     present(1, 4096, 2160, crop);   // (SDR again: the game's route back to scaled)
     if (enabled) CHECK(messages.back().find("route=scaled") != std::string::npos);

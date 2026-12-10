@@ -42,7 +42,7 @@ def check_sources():
     after = draw[draw.index(hook):]
     assert after.index("if (pre_recorded) cb.reset();") < after.index("writes = draw_hazards(cmd, p, s, at"), \
         "draw(): the bound state reset after DLAA's commands, before the draw sets its own"
-    assert "if (!same_desc || pre_recorded) {" in after, "draw(): its descriptors pushed again after DLAA's commands"
+    assert "if (!same_desc || pre_recorded || lobby_background) {" in after, "draw(): its descriptors pushed again after DLAA's commands"
 
     pre = block(chain, "bool temporal_pre_bloom(VkCommandBuffer cmd")
     assert "s.pre.scene_draw()" in pre and "s.pre.sampler(key, s.pre_trigger)" in pre, "temporal_pre_bloom: the frame's list"

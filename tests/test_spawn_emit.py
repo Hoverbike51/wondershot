@@ -202,7 +202,7 @@ class SpawnEmitTests(unittest.TestCase):
         dll = os.path.join(cls.tmp.name, "a64emit.dll" if os.name == "nt" else "liba64emit.so")
         fpx.build([cxx, "-std=c++20", "-O0", "-shared", "-Wno-everything", "-o", dll,
                    os.path.join(str(ROOT), "third_party", "a64-kit", "lift", "a64emit.cpp")]
-                  + fpx.target_flags(cxx, cls.tmp.name) + ([] if os.name == "nt" else ["-fPIC"]), "a64emit")
+                  + fpx.target_flags(cxx, cls.tmp.name) + fpx.a64emit_link_flags(cxx), "a64emit")
         os.environ["LONGSHOT_TEST_A64EMIT"] = dll   # (inherited by the spawned workers: see the top of this file)
         build_emit.build = lambda force=False: dll
         cls.dll = dll

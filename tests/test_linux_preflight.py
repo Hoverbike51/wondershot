@@ -11,6 +11,7 @@ from functools import partial
 import importlib.util
 import io
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -53,6 +54,10 @@ class LinuxPreflightTests(unittest.TestCase):
         for name in ("kit", "build", "toolchain"):
             sys.modules.pop(name, None)
         sys.path[:0] = [str(SOURCE / "nx2"), str(SOURCE / "third_party/a64-kit/tools")]
+        # These scenarios model an x86-64 Linux host, including when the
+        # fixture itself runs on Windows. Do not let platform query cmd/ver.
+        self.stack.enter_context(mock.patch.object(platform, "system", return_value="Linux"))
+        self.stack.enter_context(mock.patch.object(platform, "machine", return_value="x86_64"))
         self.processes = []
         self.pc_missing = set()
         self.compiler_error = ""
@@ -131,7 +136,14 @@ class LinuxPreflightTests(unittest.TestCase):
             self.events.append("read")
             dest = Path(cmd[cmd.index("--extract") + 1])
             (dest / "exefs").mkdir(parents=True)
-            (dest / "romfs").mkdir()
+            romfs = dest / "romfs"
+            (romfs / "System/Resource").mkdir(parents=True)
+            (romfs / "System/HeapSize").mkdir()
+            # An authored Zstandard frame (not game data), for the dump integrity pass.
+            sample = bytes.fromhex("28b52ffd201bd90000576f6e64657273686f7420617574686f7265642066697874757265")
+            (romfs / "System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs").write_bytes(sample)
+            (romfs / "Pack").mkdir()
+            (romfs / "Pack/ZsDic.pack.zs").write_bytes(sample)
             header = bytearray(0x60)
             header[:4] = b"NSO0"
             header[0x40:0x44] = bytes.fromhex(self.make.BUILD_ID)

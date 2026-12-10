@@ -37,7 +37,7 @@ MENU_MODULE(language) {
               .restart = true,
               .preset_exempt = true,
               .text = [](int v) { return std::string(tx_game_lang(v)); },
-              .hint = hn_game_lang}, menu::before("bug_report").order(400))
+              .hint = hn_game_lang}, menu::before("restart").order(400))
         .row({.key = "menu_language",
               .label = "Menu language",
               .help = "The language of this menu.",
@@ -45,7 +45,7 @@ MENU_MODULE(language) {
               .lo = 0, .hi = i18n::lang_count(),
               .preset_exempt = true,
               .text = [](int v) { return std::string(tx_menu_lang(v)); },
-              .hint = hn_menu_lang}, menu::before("bug_report").order(410));
+              .hint = hn_menu_lang}, menu::before("restart").order(410));
 }
 
 } // namespace mkwvk

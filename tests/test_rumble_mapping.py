@@ -179,11 +179,13 @@ class RumbleMappingTests(unittest.TestCase):
     def test_the_poll_scales_both_motors_by_the_menu(self):
         poll = re.sub(r"\s+", " ", function(PAD, "static void pads_poll"))
         self.assertRegex(poll, r"\brx_option\(\s*9\s*,\s*100\s*\)")
-        call = re.search(r"\brumble_strength\(([^;]*)\);", poll)
+        call = re.search(r"\brumble_motors\(sample, testing, strength, motors\);", poll)
         self.assertIsNotNone(call, "the poll does not scale the rumble by the menu's strength")
-        self.assertRegex(call.group(1), r"rumble_low\b.*rumble_high\b")   # (heavy first, light second)
+        motors = re.sub(r"\s+", " ", function(PAD, "static void rumble_motors"))
+        self.assertIn("rumble_strength(testing ? 0xC000 : merged[0], testing ? 0xC000 : merged[1], strength, motors)", motors)
+        self.assertIn("sample->motors[0][m] > sample->motors[1][m]", motors)
         self.assertLess(call.start(), poll.index("rumble_due("))   # (Off is a change: a stop is sent)
-        self.assertRegex(re.sub(r"\s+", " ", function(HID, "static void vibration_send")), r"\brumble_map\( ?v ?, ?amp\[dev\] ?\)")
+        self.assertRegex(re.sub(r"\s+", " ", function(HID, "static void vibration_send")), r"\brumble_map\(v, motors\);.*\bhos_sdl_rumble\(player, dev, v, motors\);")
 
     def test_mapping_and_strength(self):
         fixture = FIXTURE % {

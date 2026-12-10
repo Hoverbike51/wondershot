@@ -60,6 +60,11 @@ FIXTURE = r'''#define _CRT_SECURE_NO_WARNINGS
 #include <stdarg.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
 typedef void Ctx;
+/* No guest named-event manager in this timing fixture. */
+static uint64_t recomp_load64(Ctx *ctx, uint64_t addr) { (void)ctx; (void)addr; return 0; }
+static volatile int wonder_online_hold;
+void rx_option_set(int id, int value) { (void)id; (void)value; }
+
 static int present_interval = 1;
 static uint8_t guest[0x4000];
 #define GP(a) ((void *)(guest + (a)))
@@ -88,6 +93,7 @@ volatile float hos_text_scale, hos_camera_scale;
 static int live_cap = -2;   /* (the Game frame rate cap row changed in play: HOS_OPT_FPS_CAP's answer, -1 the renderer not up) */
 int rx_option(int id, int otherwise) { return id == 0 && getenv("T_PER_FRAME") ? 0 : id == HOS_OPT_FPS_CAP && live_cap >= -1 ? live_cap : otherwise; }
 volatile uint64_t hos_step_probe, hos_res_module;
+volatile uint64_t hos_wonder_step_probe;
 volatile uint32_t hos_frame_seconds_bits;
 /* (the host clock the extracted cap code reads for the movie pacing; movie_seen_at itself comes with the
    extracted block, which starts at the cap's enum) */

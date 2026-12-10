@@ -1,4 +1,4 @@
-"""A game started from its icon writes its log to logs/longshot_log.txt (host/hos_main.c, game_main): stderr is opened
+"""A game started from its icon writes its log to logs/wondershot.log (host/hos_main.c, game_main): stderr is opened
 again on that file. When the file cannot be opened (a logs/ folder left by a run as root, a read-only game folder),
 the game keeps the stderr it was started with: the C library's freopen closes stderr when its open fails, and the
 next file the game opened (the guest memory's memfd) then took its descriptor, 2.
@@ -34,6 +34,8 @@ FIXTURE = r'''#include <errno.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "game_layout.h"
+#include "../gpu/vk/compat/longshot_env.h"
 #define MAX_PATH 4096
 typedef unsigned long DWORD;
 typedef void *HANDLE;
@@ -58,6 +60,7 @@ static DWORD hos_game_path_a(char *out, DWORD size) { snprintf(out, size, "%s", 
 static DWORD GetFileAttributesA(const char *p) { struct stat st; return stat(p, &st) ? INVALID_FILE_ATTRIBUTES : 0; }
 static int MoveFileExA(const char *from, const char *to, DWORD flags) { (void)flags; return rename(from, to) == 0; }
 static void hos_crash_record_prepare(const char *log_path) { (void)log_path; }
+static int hos_log_redact_file(const char *path, const char *run_id) { (void)path; (void)run_id; return 0; }
 static void open_log(void) {
 ''' + "{body}" + r'''
 }
@@ -75,7 +78,7 @@ int main(int real_argc, char **real_argv) {
     char log[MAX_PATH];
     snprintf(log, sizeof log, "%s", game_exe);
     *strrchr(log, '/') = 0;
-    strcat(log, "/logs/longshot_log.txt");
+    strcat(log, "/logs/" HOS_RUNTIME_LOG_NAME);
     if (steampipe || shellpipe || steamtty || steamprep) {
         /* (stderr as a pipe, like Steam's srt-logger FIFO or a shell's `game | tee`. Steam sets its marker variable in
            everything it starts; the game's own log replaces an invisible Steam pipe (#1259) and leaves a chosen pipe
@@ -125,7 +128,7 @@ int main(int real_argc, char **real_argv) {
             fclose(f);
             why = "and stderr is the log now, so the crash record's readlink of fd/2 finds the file";
             CHECK(fstat(2, &st) == 0 && S_ISREG(st.st_mode));
-            printf("PASS: a Steam gaming-mode log pipe still gets the game's own longshot_log.txt\n");
+            printf("PASS: a Steam gaming-mode log pipe still gets the game's own " HOS_RUNTIME_LOG_NAME "\n");
         } else {
             why = (shellpipe ? "a pipe the player chose (game | tee) is an external stderr: no file, stderr still the pipe"
                              : steamtty ? "Steam's markers in a developer's own terminal session (stdin a tty): stream, no surprise file"
@@ -160,10 +163,10 @@ def main():
         src = tmp / "fixture.c"
         src.write_text(FIXTURE.replace("{body}", text[start:end]), encoding="utf-8")
         exe = tmp / "fixture"
-        subprocess.run([a.cc, "-std=c11", "-D_XOPEN_SOURCE=700", "-Wall", "-Werror", str(src), "-o", str(exe)],
+        subprocess.run([a.cc, "-std=c11", "-D_XOPEN_SOURCE=700", "-Wall", "-Werror", "-I", str(ROOT / "host"), str(src), "-o", str(exe)],
                        check=True)
         failed = 0
-        base_env = {k: v for k, v in os.environ.items() if k not in ("SteamGameId", "SteamAppId")}   # (a dev machine with Steam open: the fixture sets the marker per case itself)
+        base_env = {k: v for k, v in os.environ.items() if k not in ("SteamGameId", "SteamAppId", "RECOMPLAUNCHER", "HOS_WONDER_HDR_BUILD")}   # (a dev machine with Steam open: the fixture sets the marker per case itself)
         for case in ("openable", "unopenable", "steam-pipe", "shell-pipe", "steam-tty", "steam-prepare"):
             game = tmp / case
             game.mkdir()

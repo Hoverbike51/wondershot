@@ -8,6 +8,7 @@ Measurements section, the runtime's freshness against its base and pack, the pin
 """
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from devtools import ab, packs  # noqa: E402
 from tours import route  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import module_rows, menu_sources  # noqa: E402
 
 HEAD = ("frame,ms,pipe_waits,pipe_wait_ms,left_out,translate_ms,uploads,upload_mb,textures,memsync_ms,pipelines_ms,uploads_ms,"
         "programs_ms,slot_wait_ms,gpu_behind_ms,draw_ms,desc_ms,cmds_ms,tex_lookup_ms,textures_gone,late_wait_ms,"
@@ -111,12 +114,11 @@ class Scenes(unittest.TestCase):
             ab.scene_of("nowhere")
 
     def test_options_keys_in_source(self):
-        with open(os.path.join(ROOT, "gpu", "vk", "vk_menu.cpp"), encoding="utf-8") as f:
-            menu = f.read()
-        for key, row in ((ab.SKIP_TITLE, '"Skip title screen", &opts.skip_title'), (ab.FRAMEGEN_OFF, '"Frame generation", &opts.framegen'),
-                         (ab.VSYNC_OFF, '"V-Sync", &opts.vsync')):
-            self.assertIn(row, menu, key)
-        self.assertIn('{"Auto", "On", "Off"}', menu)   # (vsync=2: Off)
+        rows = {r["key"].strip('"'): r for r in module_rows(Path(ROOT)) if "key" in r}
+        for (key, _), value in ((ab.SKIP_TITLE, "&opts.skip_title"), (ab.FRAMEGEN_OFF, "&opts.framegen"),
+                                (ab.VSYNC_OFF, "&opts.vsync")):
+            self.assertEqual(rows[key]["value"], value)
+        self.assertIn('{"Auto", "On", "Off"}', menu_sources(Path(ROOT)))   # (vsync=2: Off)
 
 
 class Trace(unittest.TestCase):

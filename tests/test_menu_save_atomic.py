@@ -65,17 +65,16 @@ FIXTURE = r'''#include <cerrno>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 enum { HOS_SW_N = 16, HOS_KEY_OC_NOTE_L = 24, HOS_KEY_OC_NOTE_X = 28, HOS_KEY_TOGGLE_HUD = 30, HOS_KEY_SPRINT = 31, HOS_KEY_N = 32 };
-enum { HOS_BIND_PAD, HOS_BIND_KEY, HOS_BIND_SPRINT_AUTO };
+enum { HOS_BIND_PAD, HOS_BIND_KEY, HOS_BIND_SPRINT_AUTO, HOS_BIND_PAD_P2 = 8 };
 struct Out { unsigned w, h; };
-struct Options { int preset = 1, fps_cap = 0, vram_budget = 1, output_res = 0, ultrawide = 1, game_lang = 0, budget = 1,
-                 hold_toggle = 0, sprint_toggle = 0, gpu_device = 0; } opts;
+struct Options { int preset = 1, fps_cap = 0, output_res = 0, ultrawide = 1, game_lang = 0,
+                 hold_toggle = 0, sprint_toggle = 0, gpu_device = 0, ctl_player = 0; } opts;
 struct Row { const char* name; int* value; };
 int output_pick = 0;
 std::string output_want, output_saved_name;
 int monitor_pick = 0;
 std::string monitor_want, monitor_saved_name; // Real save() also persists this identity; this fixture tests atomicity.
-Row rows[] = {{"Quality preset", &opts.preset}, {"Game frame rate cap", &opts.fps_cap}, {"VRAM budget", &opts.vram_budget},
-              {"Output resolution", &opts.output_res}, {"Aspect ratio", &opts.ultrawide}, {"Game language", &opts.game_lang},
+Row rows[] = {{"Quality preset", &opts.preset}, {"Game frame rate cap", &opts.fps_cap}, {"Output resolution", &opts.output_res}, {"Aspect ratio", &opts.ultrawide}, {"Game language", &opts.game_lang},
               {"Output device", &output_pick}};
 std::string dir;
 std::mutex options_save_mu;
@@ -104,22 +103,26 @@ bool env_holds(const int*) { return false; }
 Out player_custom_output{0, 0};
 Out output_at(int) { return {1280, 800}; }
 int aspect_started = 0, ultrawide_read = 1;
+// Only ordinary numeric aspect values and non-Yoshi rows are in these cases.
+int aspect_window_value() { return -1; }
+constexpr int HOS_WONDER_WINDOW_ASPECT = 2;
+bool yoshi_key(const char*) { return false; }
+bool yoshi_transient(const int*) { return false; }
+void yoshi_save(FILE*) {}
 bool aspect_follows_host(int) { return true; }
 std::string mic_want;
-unsigned long long auto_for = 0, auto_tuned = 0;
 namespace gpu_choice { struct Card {}; inline std::string card_id(const std::vector<Card>&, int) { return {}; } }   // (the GPU device row's card)
 std::vector<gpu_choice::Card> gpu_device_cards;
 std::string gpu_saved_card;
 bool gpu_card_missing = false;
-struct { int steps = 0; bool went_down = false; } auto_tuning;
 const char* const bind_names[HOS_KEY_N] = {"a", "b", "x", "y", "ls", "rs", "l", "r", "zl", "zr", "plus", "minus", "left",
     "up", "right", "down", "move_up", "move_down", "move_left", "move_right", "cam_up", "cam_down", "cam_left", "cam_right",
     "note_l", "note_r", "note_a", "note_y", "note_x", "walk", "toggle_hud", "sprint"};
-struct Host { int (*binding)(int set, int button, int slot); };
+struct Host { int (*binding)(int set, int button, int slot); int (*pad_wanted)(int, char*, size_t) = nullptr; };
 int sprint_auto = 0;
 int binding(int set, int button, int slot) {
     if (set == HOS_BIND_SPRINT_AUTO) return sprint_auto;
-    return set == HOS_BIND_PAD ? (slot ? -1 : button % 4) : slot ? 0 : 'A' + button;
+    return set == HOS_BIND_KEY ? (slot ? 0 : 'A' + button) : slot ? -1 : button % 4;
 }
 Host host_v{binding};
 Host* host = &host_v;

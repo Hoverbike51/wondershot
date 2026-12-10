@@ -16,6 +16,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#endif
 static void need(bool ok,const char* why){if(!ok){std::fprintf(stderr,"FAIL: %s\n",why);std::exit(1);}}
 std::mutex mu;
 std::map<std::string,std::vector<uint8_t>> files;
@@ -41,6 +45,40 @@ size_t png_write(const void* data,size_t size,size_t count,FILE* f){
     if(fail){errno=ENOSPC;return size?n/size:0;}return count;
 }
 int png_close(FILE* f){std::lock_guard lk(mu);need(live.erase(f)==1,"exactly one close per owned stream");closes++;if(mode=="close-failure"){errno=ENOSPC;return EOF;}return 0;}
+#ifdef _WIN32
+std::map<int, FILE*> descriptors;
+int png_descriptor_open(const char* path, int flags, int perms) {
+    need(flags == (_O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY), "Windows creation must stay exclusive");
+    need(perms == (_S_IREAD | _S_IWRITE), "unexpected Windows file mode");
+    FILE* file = png_open(path, "wbx");
+    if (!file) return -1;
+    std::lock_guard lk(mu);
+    static int next = 3;
+    const int fd = next++;
+    descriptors.emplace(fd, file);
+    return fd;
+}
+FILE* png_fdopen(int fd, const char* mode_string) {
+    need(std::strcmp(mode_string, "wb") == 0, "Windows stream must stay binary");
+    std::lock_guard lk(mu);
+    if (mode == "stream-failure") { errno = ENOMEM; return nullptr; }
+    FILE* file = descriptors.at(fd);
+    descriptors.erase(fd);   // (ownership passed to fclose)
+    return file;
+}
+int png_descriptor_close(int fd) {
+    FILE* file;
+    {
+        std::lock_guard lk(mu);
+        file = descriptors.at(fd);
+        descriptors.erase(fd);
+    }
+    return png_close(file);
+}
+#define _open png_descriptor_open
+#define _fdopen png_fdopen
+#define _close png_descriptor_close
+#endif
 int png_remove(const char* path){std::lock_guard lk(mu);if(mode=="cleanup-failure"){errno=EACCES;return -1;}if(!files.erase(path)){errno=ENOENT;return -1;}return 0;}
 int png_rename(const char* from,const char* to){
     std::lock_guard lk(mu);if(mode=="publish-failure"){errno=EACCES;return -1;}
@@ -66,6 +104,11 @@ int png_rename(const char* from,const char* to){
 #undef rename
 #undef MoveFileExA
 #undef GetLastError
+#ifdef _WIN32
+#undef _open
+#undef _fdopen
+#undef _close
+#endif
 const uint32_t kShotW=257,kShotH=251;
 /* ANNOUNCE */
 static std::vector<uint8_t> pixels(unsigned seed){
@@ -125,6 +168,9 @@ int main(int argc,char**argv){
     const bool healthy=mode=="healthy";
     bool ok=saved(target,17);need(ok==healthy,"publication status reflects write/close/replace result");
     need(live.empty(),"all file handles closed on success and failure");
+#ifdef _WIN32
+    need(descriptors.empty(), "all owned descriptors closed or transferred to a stream");
+#endif
     if(!healthy){
         need(files[target]==previous,"failed capture preserves previous complete file");
         need(!messages.empty() && messages.back().find("capture.png")!=std::string::npos,"failure identifies capture path");

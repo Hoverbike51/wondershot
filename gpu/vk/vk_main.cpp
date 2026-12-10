@@ -1991,10 +1991,10 @@ void mkwvk_close_asked(void) {
     // (before anything that takes time: the caches' saves below and the 10 s for the workers, with the window not answering. A
     // player who quits again then ends the process (Force Quit, End task), and so does the system at a log-out: that end comes
     // after a quit, and must not count as a crash either)
+    crash_markers::close();
     static std::mutex close_mu;
     std::lock_guard close_lock(close_mu);
     if (dev.closing.exchange(true, std::memory_order_acq_rel)) return;
-    crash_markers::close();
     const bool joined = stop_replay_and_presenter();
     logf(joined ? "vk: replay and presenter workers joined" : "vk: renderer workers did not stop in time");
     programs_census_log("close");

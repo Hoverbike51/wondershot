@@ -114,13 +114,23 @@ def check_sources():
     bad = []
     work = (VK / "vk_work.h").read_text(encoding="utf-8")
     macros = dict(re.findall(r"^#define (vkCmd\w+)\(\.\.\.\) (.*)$", work, re.M))
-    if set(macros) != DRAW_PASS | OTHER_WORK:
-        bad.append("vk_work.h's vkCmd* macros changed: only there %s, only here %s (say here which count each new one is)"
-                   % (sorted(set(macros) - DRAW_PASS - OTHER_WORK), sorted((DRAW_PASS | OTHER_WORK) - set(macros))))
-    for f, body in macros.items():
-        count = "note_work" if f in DRAW_PASS else "note_other_work"
-        if body.strip() != "(::mkwvk::%s(), ::vkx::%s(__VA_ARGS__))" % (count, f):
-            bad.append("vk_work.h: %s is not counted as %s, then the driver's call: %s" % (f, count, body))
+    missing = (DRAW_PASS | OTHER_WORK) - macros.keys()
+    unknown = macros.keys() - DRAW_PASS - OTHER_WORK - NOT_COUNTED.keys()
+    unknown = {name for name in unknown if not STATE_ONLY.fullmatch(name)}
+    if missing or unknown:
+        bad.append("vk_work.h: unclassified wrappers %s, missing counted wrappers %s" % (sorted(unknown), sorted(missing)))
+    for name, body in macros.items():
+        prefix = ""
+        if name in DRAW_PASS:
+            prefix = "::mkwvk::note_work(), "
+        elif name in OTHER_WORK:
+            prefix = "::mkwvk::note_other_work(), "
+        elif STATE_ONLY.fullmatch(name):
+            prefix = "::mkwvk::call_count(::mkwvk::CK_%s), " % name[5:]
+        tail = "::mkwvk::rec::rx_%s(__VA_ARGS__))" % name
+        profiled = 'MKWVK_GLUE("%s", __VA_ARGS__), ' % name
+        if body.strip() not in ("(" + prefix + tail, "(" + prefix + profiled + tail):
+            bad.append("vk_work.h: %s does not preserve its work class and recorder route: %s" % (name, body))
     for want in ("extern thread_local uint64_t work_epoch;", "extern thread_local bool other_work_since_barrier;",
                  "inline void note_work() { work_epoch++; }",
                  "inline void note_other_work() { work_epoch++, other_work_since_barrier = true; }"):
@@ -137,7 +147,8 @@ def check_sources():
     unwrapped = {}
     routed = 0
     for path in sorted(VK.glob("*.cpp")) + sorted(VK.glob("*.h")):
-        if path.name in ("vk_work.h", "vk_loader.h"):
+        # The recorder's own driver dispatch is below the counting wrappers.
+        if path.name in ("vk_work.h", "vk_loader.h", "vk_recorder.h"):
             continue
         text = code(path.read_text(encoding="utf-8", errors="replace"))
         includes_work = '#include "vk_work.h"' in text
@@ -153,8 +164,12 @@ def check_sources():
                 if c not in macros and not STATE_ONLY.match(c) and c not in NOT_COUNTED:
                     bad.append("%s calls %s, which vk_work.h does not count: wrap it (work or other work), or say here why "
                                "it writes nothing a pass reads" % (path.name, c))
-            if text.rfind('#include "vk_work.h"') != text.rfind("#include"):
-                bad.append("%s: vk_work.h is not its last include" % path.name)
+            later = text[text.rfind('#include "vk_work.h"') + len('#include "vk_work.h"'):]
+            # The online menu is an implementation fragment, not a header.
+            if path.name == "vk_menu.cpp":
+                later = later.replace('#include "../../host/wonder_online/menu.inc"', '')
+            if "#include" in later:
+                bad.append("%s: vk_work.h is not its last header include" % path.name)
         elif used:
             unwrapped[path.name] = used
     for name, used in unwrapped.items():
@@ -311,9 +326,16 @@ int main(int argc, char** argv) {
 def fixture_source():
     work = (VK / "vk_work.h").read_text(encoding="utf-8")
     texture = (VK / "vk_texture.cpp").read_text(encoding="utf-8")
-    work_ns = between(work, "namespace mkwvk {", "} // namespace mkwvk")[len("namespace mkwvk {"):]
-    macros = "\n".join(line for line in work.splitlines() if line.startswith("#define vkCmd"))
-    barriers = between(texture, "thread_local uint64_t work_epoch = 0;", "void texture_begin_recording(")
+    start = work.index("extern thread_local uint64_t work_epoch;")
+    work_ns = work[start:work.index("/// (vk_gprof.cpp", start)]
+    sinks = ("vkCmdPipelineBarrier2", "vkCmdBeginRendering", "vkCmdEndRendering",
+             "vkCmdDraw", "vkCmdClearAttachments", "vkCmdBeginQuery", "vkCmdEndQuery",
+             "vkCmdDispatch", "vkCmdCopyBuffer", "vkCmdFillBuffer")
+    work_ns += "namespace rec {\n" + "".join(f"constexpr auto rx_{name} = &::vkx::{name};\n" for name in sinks) + "}\n"
+    macros = "#define MKWVK_GLUE(...) ((void)0)\n" + "\n".join(
+        line for line in work.splitlines() if line.startswith(tuple("#define " + name + "(" for name in sinks)))
+    last_cmd = between(texture, "thread_local VkCommandBuffer last_barrier_cmd = ", ";") + ";"
+    barriers = last_cmd + "\n" + between(texture, "thread_local uint64_t work_epoch = 0;", "void texture_begin_recording(")
     for want in ("void full_barrier(VkCommandBuffer cmd, const char* why) {", "void pass_start_barrier(VkCommandBuffer cmd) {"):
         if want not in barriers:
             raise SystemExit("FAIL: vk_texture.cpp: %s is no longer between the counts and texture_begin_recording" % want)

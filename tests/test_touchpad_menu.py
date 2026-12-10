@@ -52,9 +52,8 @@ static int hos_sdl_pad_button(void *gc, int button) { (void)gc; return button ==
 static uint64_t poll_button(int button) {
     pressed = button;
     void *gc = NULL;
-    uint64_t b = 0;
 ''' + block + r'''
-    return b;
+    return mine;
 }
 int main(void) {
     /* (SDL2's SDL_CONTROLLER_BUTTON_TOUCHPAD and SDL3's SDL_GAMEPAD_BUTTON_TOUCHPAD are both 20) */
@@ -89,7 +88,7 @@ int main(void) {
     if re.search(r"press\[(0|5|7)\] \|=? ?pad\(HOS_PAD_TOUCHPAD\)", tick):
         raise SystemExit("FAIL: vk_menu.cpp: the touchpad also acts as Insert, confirm or back")
     # (a touchpad click while a binding listens is not one: it cannot be bound)
-    need(tick, r"pad_press & ~\(1u << HOS_PAD_GUIDE\) & ~\(1u << HOS_PAD_TOUCHPAD\)",
+    need(tick, r"lpress & ~\(1u << HOS_PAD_GUIDE\) & ~\(1u << HOS_PAD_TOUCHPAD\)",
          "vk_menu.cpp: the Controls page binding can take the touchpad click")
     print("PASS: a DualShock 4 / DualSense touchpad click opens the menu as F1")
 

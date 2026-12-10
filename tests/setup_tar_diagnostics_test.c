@@ -123,7 +123,11 @@ static wchar_t message[1024];
 static int failure_seen;
 static void fail(const wchar_t *fmt, ...) {
     va_list ap; va_start(ap, fmt);
+#ifdef _WIN32
+    int count = _vsnwprintf_s(message, 1024, _TRUNCATE, fmt, ap);
+#else
     int count = vswprintf(message, 1024, fmt, ap);
+#endif
     va_end(ap);
     assert(count >= 0 && count < 1024);
     failure_seen = 1;

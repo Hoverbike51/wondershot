@@ -51,7 +51,7 @@ import sys
 import tempfile
 import types
 
-RUN_ALL_ARGS = ["--cc", "gcc"]
+RUN_ALL_ARGS = ["--cc", "{cc}"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "nx2"))
 import exefs_patches as ep  # noqa: E402
@@ -722,7 +722,7 @@ def other_names(built, plain, tmp):
         if g.names != "utf-8":
             raise UnicodeError
     except (OSError, UnicodeError):
-        print("skip: a folder name outside ASCII (this system's file names, or the program's, cannot hold %r)" % name)
+        print("skip: a folder name outside ASCII (this system's file names, or the program's, cannot hold %a)" % name)
     else:
         need(end == [(name, True), ("a", False)], "a name outside ASCII: %r" % end)
         need(read(g.dir / "mods.json") == {"mods": [entry(name, True), entry("a", False)]}, "its id in mods.json is not its name")
@@ -736,7 +736,7 @@ def other_names(built, plain, tmp):
         if plain is None or name.encode("mbcs").decode("mbcs") != name or name.encode("mbcs") == name.encode("utf-8"):
             raise UnicodeError
     except UnicodeError:
-        print("skip: a folder name that is not UTF-8 (needs the program without the manifest, and a code page with %r)" % name)
+        print("skip: a folder name that is not UTF-8 (needs the program without the manifest, and a code page with %a)" % name)
         return
     g = Game(plain, tmp / "bytes", ["b", name, "z"])
     start, end, log = g.run(ops=["edit", 2, 2, "edit", 0, 0])   # (z over the name; b off)

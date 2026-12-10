@@ -14,12 +14,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern int recomp_fma_soft_mode __attribute__((weak));
-uint64_t g_fma_soft_taken[2];   /* (RECOMP_FMA_SOFT_PROBE(k) of the runtime: 0 = binary32, 1 = binary64) */
-
 #ifndef EXPECT_SOFT
 #error "EXPECT_SOFT: whether the early exit is compiled in (1) or out (0) at this -march"
 #endif
+#ifdef _WIN32
+#if EXPECT_SOFT
+extern int recomp_fma_soft_mode;  /* the linked runtime must define this */
+#else
+/* COFF cannot use an unresolved weak extern. A runtime that incorrectly defines
+   this strong symbol at the FMA3 level will fail to link against our sentinel. */
+int recomp_fma_soft_mode = -2;
+#endif
+#else
+extern int recomp_fma_soft_mode __attribute__((weak));
+#endif
+uint64_t g_fma_soft_taken[2];   /* (RECOMP_FMA_SOFT_PROBE(k) of the runtime: 0 = binary32, 1 = binary64) */
 
 static uint64_t rs = 1;
 static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs; }
@@ -178,7 +187,11 @@ static void edge_run(void) {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 64;
+#ifdef _WIN32
+    const int compiled = recomp_fma_soft_mode != -2;
+#else
     const int compiled = &recomp_fma_soft_mode != NULL;
+#endif
     if (compiled != EXPECT_SOFT) {
         printf("fma soft: the early exit is %s, expected %s\n", compiled ? "compiled in" : "compiled out", EXPECT_SOFT ? "in" : "out");
         return 1;

@@ -151,7 +151,12 @@ int main(int argc, char** argv) {
         CHECK("opens", r.open((root / "font-truncated").string()));
         CHECK("a truncated font frame", r.read("Test").empty());
     }
-    CHECK("a wrong size word", bfotf_font(bfotf(font, key, 1)).empty() && bfotf_font(bfotf(font, key, -1)).empty());
+    auto padded = bfotf(font, key);
+    padded.resize(padded.size() + 32, 0);
+    CHECK("Wonder font padding", bfotf_font(padded) == font);
+    padded.push_back(0);
+    CHECK("excess padding", bfotf_font(padded).empty());
+    CHECK("a size past the payload", bfotf_font(bfotf(font, key, 1)).empty());
     {
         Bytes bad = font;
         bad[0] = 'X';

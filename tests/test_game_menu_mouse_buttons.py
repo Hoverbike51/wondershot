@@ -63,6 +63,7 @@ int main(void) {
     CHECK(!hos_mouse_in_game_menu() && !mouse_captured);         /* the Insert menu alone */
     menus_mouse(w, 0, 0);
     CHECK(!hos_mouse_in_game_menu() && mouse_captured);
+    CHECK(toggles_cleared == 3 && captures == 2 && releases == 2);
     printf("PASS\n");
     return 0;
 }

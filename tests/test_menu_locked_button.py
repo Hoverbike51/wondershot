@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves t
 from srccut import block  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-ENDS = ("else if (press[7] && r.setting && (r.setting->kind == menu::Kind::Action || r.setting->kind == menu::Kind::Page))")
+ENDS = ("else if (press[7] && !field_row(r) && r.setting && (r.setting->kind == menu::Kind::Action || r.setting->kind == menu::Kind::Page))")
 RUNS = "else if (press[7] && r.setting && r.setting->on_activate &&"
 BINDS = "else if (press[7] && !r.value && can_bind()) page = 1"
 

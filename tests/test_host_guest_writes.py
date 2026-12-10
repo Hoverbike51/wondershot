@@ -50,7 +50,8 @@ AUDIO = "audio data and names for the audio renderer: nothing the GPU reads"
 ALLOWED = {
     "host/hos_main.c": [
         (["A64_PTR(event", "A64_PTR(frame + 0x10)"], STACK),
-        (["A64_PTR(name_buf)", "A64_PTR(buf), event"], "an event's name, into the argument object the game made for it"),
+        (["memcpy(to, name, length + 1)", "memcpy(to, event, strlen(event) + 1)"], "an event's name, into the argument object the game made for it"),
+        (["memcpy(A64_MEM + IMAGE_BASE + 0x2c71b14, &ratio, sizeof ratio)"], "a game-logic aspect ratio in static image data"),
         (["A64_PTR(strings"], "the cheats' event strings, in the system region (hos_sys_alloc): the runtime's own objects"),
     ],
     "host/hos_svc.c": [
@@ -59,7 +60,7 @@ ALLOWED = {
     ],
     "host/mouse_native.c": [(["memcpy(GP(a), &f, 4)"], "one float of the game's camera object")],
     "host/nn_applet.c": [
-        (["memcpy(GP(ARG(0)), &one, 4)", "memcpy(GP(ARG(1)), &one, 4)", "memset(GP(ARG(0)), 0, 33)", '"Player"', '"lp1"',
+        (["memcpy(GP(ARG(0)), &one, 4)", "memcpy(GP(ARG(1)), &one, 4)", "memset(GP(ARG(0)), 0, 33)", "memset(GP(ARG(0)), 0, 36)", '"Player"', '"lp1"',
           "memcpy(GP(out), ct, 8)", "memset(GP(info), 0, 0x18)", '"UTC"', "memset(GP(ARG(0)), 0, 0xD0)",
           "memset(GP(ARG(0)), 0, 16)", '"1.2.1"'], OUT),
     ],
@@ -76,9 +77,30 @@ ALLOWED = {
     ],
     "host/nn_gs.c": [(["memset(GP(ARG(0)), 0, 0x40)"], OUT)],
     "host/nn_hid.c": [
-        (["memset(GP(e), 0, STATE_SIZE)", "memcpy(GP(e + 16), stick, 16)", "memset(GP(ARG(0)), 0, 8)", "memset(GP(e), 0, 0x60)",
+        (["memset(GP(e), 0, STATE_SIZE)", "memcpy(GP(e + 16), stick, 16)", "memcpy(GP(e + 16), ps, 16)", "memset(GP(ARG(0)), 0, 8)", "memset(GP(e), 0, 0x60)",
           "memcpy(GP(e + 0x10), v, sizeof v)", "memcpy(GP(v), idle, sizeof idle)", "memset(GP(ARG(0)), 0, 16 + 16 * 0x28)"],
          "input states, fixed-size records into the game's own array: nothing the GPU reads"),
+    ],
+    "host/nn_nfp.c": [
+        (["memset(GP(ARG(0)), 0, 8)", "memset(t, 0, 0x58)", "memcpy(t, tag, 3)", "memcpy(t + 0x20, &protocol, 4)",
+          "memset(m, 0, 0x40)", "memcpy(m, tag + 0x54, 7)", "memcpy(m, &year, 2)", "memcpy(m + 8, &size, 4)",
+          "memset(m, 0, 0x100)", "memcpy(m + 0x58, &year, 2)", "memcpy(m + 0x5c, tag_name, n)",
+          "memcpy(GP(ARG(0)), area, n)"],
+         "NFC device, tag metadata and application-area return buffers are consumed by game logic"),
+    ],
+    "host/nn_swkbd.c": [
+        (["memcpy((unsigned char *)GP(ARG(0))+22,&value,2)", "memcpy((unsigned char *)GP(ARG(0))+24,&value,2)",
+          "memset(GP(buffer),0,(size_t)bytes)", "memcpy(GP(buffer),state.text,(length+1)*2)"],
+         "software keyboard configuration and returned UTF-16, consumed by the game's UI logic as text"),
+    ],
+    "host/nn_wonder.c": [
+        (["memset(GP(ARG(0)), 0, 48)", "memset(GP(ARG(0)), 0, 0x40)"], OUT),
+        (["memset(GP(ARG(0)), 0, 256)", "memcpy(GP(ARG(0)), \"MainAudioOut\", 12)"], AUDIO),
+    ],
+    "host/nn_wonder_ldn.c": [
+        (["memcpy((unsigned char *)GP(ARG(0)) + written++ * INFO_SIZE, found[i], INFO_SIZE)", "memset(addr, 0, 16)",
+          "memcpy(out, info + 0x50, 16)", "memcpy(out + 16, info + 0x10, 16)"],
+         "local wireless scan results, addresses and metadata are read by CPU networking code"),
     ],
     "host/nn_video.c": [(["memcpy(GP(out), &p, sizeof p)"], OUT)],
     "host/nvdrv.c": [
@@ -86,13 +108,14 @@ ALLOWED = {
          "an ioctl's answer, into the caller's parameter block"),
     ],
     "host/nvn_native.c": [
-        (["memset(P(0), 0, sizeof(nvn_", "memset(o, 0, sizeof *o)", "memset(b, 0, sizeof *b)", "memcpy(o->crop, v, sizeof v)"],
+        (["memset(P(0), 0, sizeof(nvn_", "memset(o, 0, sizeof *o)", "memset(b, 0, sizeof *b)", "memcpy(o->crop, v, sizeof v)", "memset(GP(addr), 0, 0x10000)"],
          NVN_OBJECT),
         (["memcpy(PN(1, 16), CSP(P(0))->border, 16)", "memset(P(1), 0, sizeof(NVNqueueErrorInfo))", "memset(out, 0, 32)"], OUT),
         (["memcpy(gw(at, sizeof mark), mark, sizeof mark)"],
          "16 bytes in a command buffer's control memory, which NVN keeps for the CPU: the GPU reads command memory, not control memory"),
     ],
-    "host/oot_menu.c": [(["memcpy(GP(buf), key, n + 1)"], "an item's key, into the menu screen's own string buffer")],
+    "host/oot_high_fps.c": [(["memcpy(GP(controller + 0x3c), target, sizeof target)"], "animation controller state, not a renderer resource")],
+    "host/oot_menu.c": [(["memcpy(to, key, n + 1)"], "an item's key, into the menu screen's own string buffer")],
     "host/prompts.c": [
         (["memcpy(q, b + 8, (size_t)n - 8)"],
          "the font file's bytes, which the game's own (lifted, marked) code rasterizes: the GPU reads the glyphs it draws, not the font"),

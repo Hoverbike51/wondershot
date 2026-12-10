@@ -17,6 +17,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,7 @@ game_state = [{"t": 6.567, "frame": 94, "map": "KokiriForest_Child", "pos": [-20
                "life": 12, "max_life": 16, "rupees": 7, "prompt": "Open", "music": "Test_\u001b[2J\"\\\u0080"}]
 if os.name == "nt":   # a named pipe, through ctypes: one synchronous handle a connection, read then write, never both at once
     import ctypes
+    import subprocess
     from ctypes import wintypes
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateNamedPipeW.restype = wintypes.HANDLE
@@ -104,7 +106,9 @@ if os.name == "nt":   # a named pipe, through ctypes: one synchronous handle a c
             os._exit(0)
         def flush_and_relaunch(self):
             k.FlushFileBuffers(self.h)
-            os.execv(sys.executable, [sys.executable, "-I"] + sys.argv)   # (a new process; this one goes, its pipe with it)
+            # Windows execv does not quote argv reliably when the script path has spaces.
+            subprocess.Popen([sys.executable, "-I", *sys.argv])
+            os._exit(0)   # Windows replaces the process, not just its image
     def accept():
         h = k.CreateNamedPipeW(name, 3, 0, 255, 65536, 65536, 0, None)   # (duplex, byte mode, waiting)
         if not k.ConnectNamedPipe(h, None) and ctypes.get_last_error() != 535:   # ERROR_PIPE_CONNECTED
@@ -310,7 +314,12 @@ class Sessions(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="ctl-session-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.fake = self.root / "fake.py"
+        if not WINDOWS:
+            # Use the fixture's private writable runtime directory for Unix sockets.
+            runtime = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root)})
+            runtime.start()
+            self.addCleanup(runtime.stop)
+        self.fake = self.root / ("fake bridge.py" if WINDOWS else "fake.py")
         self.fake.write_text(FAKE, encoding="utf-8")
         self.m = client_module()
         self.sessions = []
@@ -397,7 +406,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual(len(ctl(*args, "status", check=0).stdout.splitlines()), 1)
 
     def test_the_session_follows_a_relaunch(self):
-        """relaunch in a run: the manifest names the game started again (Windows: a new process, the stand-in's execv;
+        """relaunch in a run: the manifest names the game started again (Windows: a new process, the stand-in spawns it;
         Linux: the same pid, execve), the supervisor watches it, and show and stop go on with it"""
         session = self.start(profile="test")
         time.sleep(0.5)   # (the client takes a status for the new game's when its uptime is no longer than the wait: an old one
@@ -1054,6 +1063,10 @@ class LongshotCtl(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(prefix="ctl-", dir=None if WINDOWS or not os.path.isdir("/tmp") else "/tmp")
         cls.dir = cls.tmp.name
+        if not WINDOWS:
+            runtime = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": cls.dir})
+            runtime.start()
+            cls.addClassCleanup(runtime.stop)
         cls.log = os.path.join(cls.dir, "requests.jsonl")
         os.environ["FAKE_LOG"] = cls.log   # (the stand-in's environment, through launch or directly)
         cls.saves = os.path.join(cls.dir, "fake-saves")   # (what the stand-in's saves reply names: a caption.sav in slot_03)
@@ -1064,7 +1077,7 @@ class LongshotCtl(unittest.TestCase):
         if WINDOWS:
             # (launch starts a game folder's longshot.exe, which a script cannot stand in for: the stand-in is started
             # here, on a pipe of its own; launch is tested on Linux)
-            fake = os.path.join(cls.dir, "fake.py")
+            fake = os.path.join(cls.dir, "fake bridge.py")
             with open(fake, "w") as f:
                 f.write(FAKE)
             cls.sock = "longshot-control-test-%d" % os.getpid()
@@ -1471,7 +1484,7 @@ class LongshotCtl(unittest.TestCase):
             r = ctl("launch", self.dir, "--save", src, check=2)
 
     def test_relaunch(self):
-        """the stand-in started again as the game is (execv: on Linux the same pid, on Windows a new process): the client
+        """the stand-in started again as the game is (on Linux execv keeps the pid, on Windows a new process is spawned): the client
         is back once a status answers from the new one, and the socket serves on"""
         with open(self.log) as f:
             starts = sum('"_start"' in line for line in f)

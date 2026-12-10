@@ -53,7 +53,7 @@ def run(game, cwd, env):
 def check_store(cxx, tmp):
     program = tmp / EXE
     subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
-                    *(["-static"] if WINDOWS else []), "-I" + str(ROOT / "gpu/vk"),
+                    "-I" + str(ROOT / "gpu/vk"),
                     str(ROOT / "tests/portable_shader_store_test.cpp"), "-o", str(program)], check=True, cwd=tmp)
     user, cwd = tmp / "user", tmp / "elsewhere"
     user.mkdir()

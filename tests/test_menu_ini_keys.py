@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# (the keys of 2026-11-18, main c507b98c, as players' files hold them: odd ones included, "autosave:" and "amd_anti-lag_2")
+# Retain published Wondershot keys and their meanings, including inherited compatibility spellings.
 FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "amd_anti-lag_2": "&opts.antilag",
     "anisotropic_filtering": "&opts.anisotropy",
@@ -66,7 +66,14 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "hdr_contrast": "&opts.hdr_contrast",
     "hdr_paper_white": "&opts.hdr_white",
     "hdr_peak_brightness": "&opts.hdr_peak",
-    "hdr_tone_mapper": "&opts.hdr_tonemap",
+    # Wonder uses its own RenoDX settings instead of the inherited Zelda tone mapper row.
+    "hdr_exposure": "&opts.hdr_exposure",
+    "hdr_highlight_saturation": "&opts.hdr_highlight_saturation",
+    "hdr_highlight_start": "&opts.hdr_highlight_start",
+    "hdr_highlights": "&opts.hdr_highlights",
+    "hdr_saturation": "&opts.hdr_saturation",
+    "hdr_sdr_gamma": "&opts.hdr_sdr_gamma",
+    "hdr_shadows": "&opts.hdr_shadows",
     "hud_buttons_scale": "&opts.hud_buttons_scale",
     "hud_buttons_x": "&opts.hud_buttons_x",
     "hud_buttons_y": "&opts.hud_buttons_y",
@@ -85,7 +92,9 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "invert_motion_y": "&opts.gyro_inv_y",
     "invert_mouse_horizontal": "&opts.mouse_invert_x",
     "invert_mouse_vertical": "&opts.mouse_invert",
+    "keyboard_player": "&opts.kb_player",
     "layout_preset": "&opts.pad_layout",
+    "low_end_mode": "&opts.low_end_mode",
     "menu_language": "&opts.menu_lang",
     "menu_shortcut": "&opts.menu_shortcut",
     "menu_size": "&opts.menu_size",
@@ -103,6 +112,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "output_device": "&output_pick",
     "output_res": "&opts.output_res",
     "pipelines_built_line": "&opts.fps_dev_show[7]",
+    "player_controller": "&opts.ctl_pad",
     "present_queue": "&opts.present_queue",
     "quality_preset": "&opts.preset",
     "queue_submits_line": "&opts.fps_dev_show[9]",
@@ -113,6 +123,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "sampler_cache": "&opts.sampler_cache",
     "shadow_resolution": "&opts.shadow_res",
     "sharpness": "&opts.sharpness",
+    "show_console": "&opts.show_console",
     "skip_opening": "&opts.skip_opening",
     "skip_title_screen": "&opts.skip_title",
     "sprint": "&opts.sprint",
@@ -133,6 +144,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "walk_mode": "&opts.walk_mode",
     "walk_speed": "&opts.walk_speed",
     "write-backs_line": "&opts.fps_dev_show[10]",
+    "yoshi_nabbit_damage": "&opts.player_damage",
 }
 
 
@@ -141,11 +153,16 @@ def fail(message):
     sys.exit(1)
 
 
+# Page navigation and palette controls aren't saved as settings. Yoshi's colours
+# are stored by yoshi_save() as hex values, not as the derived sliders/preset.
+TRANSIENT_VALUES = {"&opts.ctl_player", "&sliders[V][0]", "&sliders[V][1]", "&sliders[V][2]", "&preset[V]"}
+
+
 def module_saved():
     """[(key, value expression)] of the saved rows modules describe: each row with a .key and a .value"""
     sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
     from menu_model_fixture import module_rows
-    return [(r["key"].strip('"'), r["value"]) for r in module_rows(ROOT) if "key" in r and "value" in r]
+    return [(r["key"].strip('"'), r["value"]) for r in module_rows(ROOT) if "key" in r and "value" in r and r["value"] not in TRANSIENT_VALUES]
 
 
 def module_keys():

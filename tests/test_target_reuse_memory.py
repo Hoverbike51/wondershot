@@ -198,7 +198,10 @@ void vkDestroyImage(VkDevice, VkImage i, const void*) { destroyed_images.push_ba
 uint8_t pool_pressure;
 uint64_t cap_bytes = 1ull << 30, st_pool_destroyed, st_pool_trim_cap, st_pool_trim_idle;
 uint64_t pool_cap() { return cap_bytes; }
-void destroy_image(VkImage i, VmaAllocation) { destroyed_images.push_back((uint64_t)(uintptr_t)i); }
+std::vector<uint64_t> deferred_images;
+void destroy_image_later(VkImage image, VmaAllocation, std::vector<VkImageView>) {
+    deferred_images.push_back((uint64_t)(uintptr_t)image);
+}
 struct FitInfo { uint64_t bytes, offset; uint32_t type; bool dedicated; };
 std::map<VmaAllocation, FitInfo> fit_info;
 bool allocation_fit_info(VmaAllocation a, uint64_t* bytes, uint64_t* offset, uint32_t* type, bool* dedicated) {
@@ -342,8 +345,10 @@ int run() {
         pool_trim();
         CHECK("64 presents in the pool: kept", pool_n == 1);
         frame_no++;
+        const size_t queued = deferred_images.size(), freed = destroyed_images.size();
         pool_trim();
-        CHECK("65: let go", pool_n == 0);
+        CHECK("65: let go on the reaper, not immediately", pool_n == 0 &&
+              deferred_images.size() == queued + 1 && destroyed_images.size() == freed);
     }
     // (size classes: through pool_put, the index by memory type and class, pool_trim and pool_take)
     {
@@ -491,8 +496,8 @@ class ReuseMemoryTests(unittest.TestCase):
         self.assertIn("vmaCreateAliasingImage(vma, allocation, &ci, &image)", alias)
         # (only an allocation create_image made in the targets' blocks, which VMA never makes dedicated (an explicit block
         # size), and told by the tag it gave it: vmaGetAllocationInfo2 is VMA 3.1, and a distribution's VMA may be 3.0)
-        self.assertNotIn("vmaGetAllocationInfo2", self.vma)
         info = block(self.vma, "bool allocation_fit_info(VmaAllocation allocation")
+        self.assertNotIn("vmaGetAllocationInfo2", alias + info)
         self.assertIn("vmaGetAllocationInfo(vma, allocation, &info)", info)
         self.assertIn("info.pUserData != &target_blocks_tag", info)
         image = block(self.vma, "bool create_image(const VkImageCreateInfo& ci")

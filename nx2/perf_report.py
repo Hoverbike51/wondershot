@@ -346,9 +346,30 @@ def _lock_read(path):
 
 
 def _pid_gone(pid):
-    """True only when the pid is certainly not running (its sender died and took its heartbeat with it). Unknown
-    (Windows, another user's process, a wild number) reads as NOT gone: the lease is then the only evidence."""
-    if os.name != "posix" or pid <= 1:
+    """True only when the pid is certainly not running. Inaccessible processes are judged by their lease."""
+    if pid <= 1:
+        return False
+    if os.name == "nt":
+        # A query-only handle: do not use the POSIX signal probe on Windows.
+        import ctypes
+        from ctypes import wintypes
+        if pid > 0xffffffff:
+            return False
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() == 87  # ERROR_INVALID_PARAMETER (no such PID)
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 0  # WAIT_OBJECT_0 (exited)
+        finally:
+            kernel.CloseHandle(handle)
+    if os.name != "posix":
         return False
     try:
         os.kill(pid, 0)

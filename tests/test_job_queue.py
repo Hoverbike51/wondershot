@@ -131,7 +131,10 @@ class Environment(unittest.TestCase):
             env.update(XDG_RUNTIME_DIR=os.path.join(d, "run"), XDG_CACHE_HOME=os.path.join(d, "cache"),
                        XDG_CONFIG_HOME=os.path.join(d, "config"), XDG_DATA_HOME=os.path.join(d, "data"),
                        LOCALAPPDATA=os.path.join(d, "local"), APPDATA=os.path.join(d, "roaming"))
-            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(common, "WINDOWS", False):
+            # Settings only reads the mapping; do not clear the native process environment.
+            # This is a simulated POSIX queue, even on Windows where os.kill(pid, 0) sends a console event.
+            with (mock.patch.object(os, "environ", env), mock.patch.object(common, "WINDOWS", False),
+                  mock.patch.object(procs, "proc_start", return_value=1)):
                 os.makedirs(os.path.join(d, "config", "longshot"))
                 with open(os.path.join(d, "config", "longshot", "job_queue.json"), "w") as f:
                     json.dump({"LONGSHOT_QUEUE_BUILD_SLOTS": 3, "other": 1}, f)
@@ -145,7 +148,7 @@ class Environment(unittest.TestCase):
                 q.write_ticket(q.queue_dir(s), t)
                 self.assertTrue(os.path.isfile(os.path.join(q.queue_dir(s), "%d.json" % os.getpid())))
                 self.assertEqual([x["name"] for x in q.read_tickets(q.queue_dir(s))], ["old-client"])
-            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(common, "WINDOWS", True):
+            with mock.patch.object(os, "environ", env), mock.patch.object(common, "WINDOWS", True):
                 s = q.settings()
                 self.assertEqual(q.state_dir(s), os.path.join(d, "local", "longshot-dev", "queue"))
                 self.assertEqual(q.queue_dir(s), os.path.join(d, "local", "Longshot", "queue", "tickets"))
@@ -258,12 +261,20 @@ class WindowsPlayers(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt", "Windows' processes")
 class WindowsPlayersReal(unittest.TestCase):
-    """Real processes: a copy of ping.exe named longshot.exe, with and without LONGSHOT_JOB, read through Toolhelp and PEB"""
+    """Real ping.exe processes treated as games through fixture settings, with and without LONGSHOT_JOB"""
     def setUp(self):
         self.d = tempfile.mkdtemp()
-        self.exe = os.path.join(self.d, "longshot.exe")
-        shutil.copy(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PING.EXE"), self.exe)
+        self.exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "PING.EXE")
         self.procs = []
+        snapshot = procs._win_snapshot
+
+        def fixture_snapshot():
+            # Exercise real Toolhelp/PEB reads only for this fixture's processes.
+            owned = {os.getpid(), *(proc.pid for proc in self.procs)}
+            return {pid: rec for pid, rec in snapshot().items()
+                    if pid in owned or rec[0] in owned}
+
+        self.enterContext(mock.patch.object(procs, "_win_snapshot", fixture_snapshot))
 
     def tearDown(self):
         for p in self.procs:
@@ -282,7 +293,7 @@ class WindowsPlayersReal(unittest.TestCase):
     def test_a_game_and_a_jobs_game(self):
         mine, jobs = self.start(), self.start(job="probe")
         time.sleep(0.5)
-        s = dict(q.DEFAULTS)
+        s = dict(q.DEFAULTS, LONGSHOT_QUEUE_GAMES="ping.exe")
         games = {g["pid"]: g for g in q.game_procs(s)}
         self.assertEqual((games[mine]["job"], games[jobs]["job"]), ("", "probe"))
         self.assertEqual(procs.argv_of(jobs)[1:], ["-n", "60", "127.0.0.1"])
@@ -323,7 +334,7 @@ class WindowsTree(unittest.TestCase):
     def tearDown(self):
         if self.grand and procs._win_start(self.grand) is not None:
             subprocess.run(["taskkill", "/F", "/PID", str(self.grand)], capture_output=True)
-        subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", self.d], capture_output=True)
+        shutil.rmtree(self.d, ignore_errors=True)
 
     def start(self, waits):
         """A runner whose command starts a grandchild, then waits for it (waits) or ends at once; the grandchild's pid"""

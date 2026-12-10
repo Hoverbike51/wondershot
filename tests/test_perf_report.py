@@ -45,6 +45,46 @@ import perf_report as pr  # noqa: E402
 failures = []
 
 
+def _send_worker(queue, folder, url):
+    queue.put(pr.send_waiting(str(folder), url=url, timeout=2))
+
+
+def _lock_worker(queue, folder, claimed, other_done):
+    real_rename = pr.os.rename
+
+    def slow_rename(src, dst, *rest):
+        result = real_rename(src, dst, *rest)
+        if str(src).endswith(pr.LOCK):
+            claimed.set()
+            if not other_done.wait(10):
+                raise RuntimeError("second sender did not finish taking the lock")
+        return result
+
+    pr.os.rename = slow_rename
+    try:
+        queue.put(pr.take_send_lock(str(folder)))
+    finally:
+        pr.os.rename = real_rename
+
+
+def _stale_lock_worker(queue, folder, paused, other_done):
+    real_judge = pr._lock_holds
+
+    def judge(path, *rest):
+        result = real_judge(path, *rest)
+        if str(path).endswith(pr.LOCK) and not result:
+            paused.set()
+            if not other_done.wait(10):
+                raise RuntimeError("second sender did not finish taking the lock")
+        return result
+
+    pr._lock_holds = judge
+    try:
+        queue.put(pr.take_send_lock(str(folder)))
+    finally:
+        pr._lock_holds = real_judge
+
+
 def check(ok, what):
     print(("ok   " if ok else "FAIL ") + what)
     if not ok:
@@ -92,7 +132,9 @@ class Relay:
 class Env:
     """Switches set for a with block, as they were after it"""
     def __init__(self, **values):
-        self.values, self.before = values, {}
+        # Windows environment names are case-insensitive. Save each original value once.
+        self.values = {k.upper() if os.name == "nt" else k: v for k, v in values.items()}
+        self.before = {}
 
     def __enter__(self):
         for k, v in self.values.items():
@@ -457,14 +499,12 @@ def sender_switches(tmp):
         # (the install of a taken-over lock must be atomic: four senders racing over one folder post every summary
         #  exactly once between them — a remove-then-create takeover lets two claim one expired lock and both send)
         import multiprocessing as _mp
-        ctx = _mp.get_context("fork") if hasattr(_mp, "get_context") else None
-        if ctx is not None:   # (posix only: fork is what makes four senders real here)
+        ctx = _mp.get_context("spawn" if os.name == "nt" else "fork")
+        if ctx is not None:
             f = game_folder(tmp, "four senders at once", summaries=4)
             lock.bodies.clear()   # (the shared relay: only this race's POSTs count)
             q = ctx.Queue()
-            def _send(folder, url):
-                q.put(pr.send_waiting(str(folder), url=url, timeout=2))
-            kids = [ctx.Process(target=_send, args=(str(f), lock.url)) for _ in range(4)]
+            kids = [ctx.Process(target=_send_worker, args=(q, str(f), lock.url)) for _ in range(4)]
             [k.start() for k in kids]
             [k.join(20) for k in kids]
             results = [q.get(timeout=2) for _ in kids]
@@ -479,18 +519,8 @@ def sender_switches(tmp):
             lk = f / pr.PENDING / pr.LOCK
             lk.write_text("999999999 %d\n" % (int(pr.time.time()) - 1))   # (expired: both takers eye it)
             ev_claimed, ev_b_done = ctx.Event(), ctx.Event()
-            def taker_a(qq):
-                real_rename = pr.os.rename
-                def slow_rename(a, b, *rest):
-                    r = real_rename(a, b, *rest)
-                    if str(a).endswith(pr.LOCK):   # (the claim rename: hold A between claim and install)
-                        ev_claimed.set()
-                        ev_b_done.wait(10)
-                    return r
-                pr.os.rename = slow_rename
-                qq.put(pr.take_send_lock(str(f)))
             qq = ctx.Queue()
-            kid = ctx.Process(target=taker_a, args=(qq,))
+            kid = ctx.Process(target=_lock_worker, args=(qq, str(f), ev_claimed, ev_b_done))
             kid.start()
             assert ev_claimed.wait(10), "taker A never claimed"
             b_ok = pr.take_send_lock(str(f))   # (B: the expired lock is aside; a fresh lock is made here)
@@ -543,18 +573,8 @@ def sender_switches(tmp):
             lk = f / pr.PENDING / pr.LOCK
             lk.write_text("999999999 %d\n" % (int(pr.time.time()) - 1))   # (expired: A eyes it)
             ev_paused, ev_b_done = ctx.Event(), ctx.Event()
-            def taker_a(qq):
-                real_judge = pr._lock_holds
-                def judge(path, *rest):
-                    r = real_judge(path, *rest)
-                    if str(path).endswith(pr.LOCK) and not r:   # (A just judged it claimable: pause THERE,
-                        ev_paused.set()                          #  before the claim rename touches anything
-                        ev_b_done.wait(10)
-                    return r
-                pr._lock_holds = judge
-                qq.put(pr.take_send_lock(str(f)))
             qq = ctx.Queue()
-            kid = ctx.Process(target=taker_a, args=(qq,))
+            kid = ctx.Process(target=_stale_lock_worker, args=(qq, str(f), ev_paused, ev_b_done))
             kid.start()
             assert ev_paused.wait(10), "taker A never judged-and-paused"
             b_ok = pr.take_send_lock(str(f))   # (B claims the expired lock and installs its own, cleanly)
@@ -653,7 +673,7 @@ def sender_switches(tmp):
               and pr.sending(str(f)) and not pr.keeping_sent(str(f)) and not list((f / pr.SENT).glob("*.json")),
               "--keep-sent off: keep_sent=0, the tick still on, and perf_sent/ emptied (%s)" % off.stderr.strip())
         got = pr.send_waiting(str(f), url=relay.url)
-        check(got["sent"] == 2 and not list((f / pr.SENT).glob("*.json")), "copies off: sent, and no copy kept")
+        check(got["sent"] == 2 and not list((f / pr.SENT).glob("*.json")), "copies off: sent, and no copy kept (%s)" % got)
         bad = subprocess.run([sys.executable, "-I", script, str(f), "--tick", "on", "--keep-sent", "maybe"],
                              capture_output=True, text=True)
         check(bad.returncode != 0, "--keep-sent takes on or off only")
@@ -663,7 +683,7 @@ def sender_switches(tmp):
         with Env(LONGSHOT_PERF_KEEP_SENT="off"):
             got = pr.send_waiting(str(f2), url=relay.url)
         check(pr.keeping_sent(str(f2)) and got["sent"] == 1 and not list((f2 / pr.SENT).glob("*.json")),
-              "copies on by default; LONGSHOT_PERF_KEEP_SENT=off keeps none")
+              "copies on by default; LONGSHOT_PERF_KEEP_SENT=off keeps none (%s)" % got)
     finally:
         relay.close()
 

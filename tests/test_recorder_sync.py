@@ -195,9 +195,12 @@ def check_sources():
             bad = [c for c in bused if c not in bounds]
             if bad:
                 problems.append("%s calls %s, which vk_work.h does not drain before (RX_REC_BOUNDARIES)" % (path.name, bad))
-            last = text.rfind("#include")
-            if text.rfind('#include "vk_work.h"') != last:
-                problems.append("%s: vk_work.h is not its last include" % path.name)
+            later = text[text.rfind('#include "vk_work.h"') + len('#include "vk_work.h"'):]
+            if path.name == "vk_menu.cpp":
+                # The online UI fragment is implementation included in the menu's namespace.
+                later = later.replace('#include "../../host/wonder_online/menu.inc"', '')
+            if "#include" in later:
+                problems.append("%s: vk_work.h is not its last header include" % path.name)
         else:
             if used:
                 unwrapped[path.name] = used

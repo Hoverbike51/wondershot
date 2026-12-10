@@ -88,6 +88,13 @@ static void vkGetPhysicalDeviceFormatProperties(void*, VkFormat f, VkFormatPrope
     p->optimalTilingFeatures = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
                                VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
 }
+static VkResult vkGetPhysicalDeviceImageFormatProperties(void*, VkFormat, VkImageType, VkImageTiling,
+                                                       VkImageUsageFlags, VkImageCreateFlags,
+                                                       VkImageFormatProperties* p) {
+    *p = {};
+    return VK_SUCCESS;
+}
+static void logf(const char*, ...) {}
 static VkFormatProperties format_props(VkFormat f) { VkFormatProperties p; vkGetPhysicalDeviceFormatProperties(nullptr, f, &p); return p; }
 struct VkFormatInfo { VkFormat format; bool astc; int block_w, block_h; };
 namespace { bool astc_native() { VkFormatProperties p; vkGetPhysicalDeviceFormatProperties(nullptr, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, &p);

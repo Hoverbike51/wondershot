@@ -674,7 +674,9 @@ class Hookshot(Case):
         low, high = re.search(r"user_uid\[2\] = \{0x([0-9a-fA-F]{16})ULL, 0x([0-9a-fA-F]{16})ULL\}", applet).groups()
         self.assertEqual(oot.USER_ID, (high + low).lower())
         fs = (ROOT / "host" / "nn_fs.c").read_text(encoding="utf-8")
-        self.assertIn('"save\\\\%016llx%016llx", (unsigned long long)G64(ARG(1) + 8), (unsigned long long)G64(ARG(1))', fs)
+        self.assertIn("#define SAVE_UID_WORD(arg, word) G64(ARG(arg) + 8 * (word))", fs)
+        self.assertIn(r'"save\\%016llx%016llx", (unsigned long long)SAVE_UID_WORD(1, 1), '
+                      r'(unsigned long long)SAVE_UID_WORD(1, 0)', fs)
 
     def test_found_on_linux_and_listed(self):
         self.assertEqual(oot.locate(oot.HOOKSHOT, None, "--hookshot"), (str(self.data / "hookshot"), {oot.USER_ID: str(self.hk)}))

@@ -241,10 +241,13 @@ def check_device(tree):
     main = (tree / 'gpu/vk/vk_main.cpp').read_text(encoding='utf-8')
     device = section(main, 'bool create_device() {', 'vkCreateDevice(dev.physical, &ci', 'vk_main.cpp create_device')
     failures = []
-    for text in ('f.pNext = &f11, f11.pNext = &f12', 'vkGetPhysicalDeviceFeatures2(dev.physical, &f);', 'dev.vk12 = f12;',
-                 'ci.pNext = &f;'):
+    for text in ('f.pNext = &f11, f11.pNext = &f12', 'vkGetPhysicalDeviceFeatures2(dev.physical, &f);', 'dev.vk12 = f12;'):
         if text not in device:
             failures.append('create_device: no %r before vkCreateDevice' % text)
+    # Current builds let XeSS extend the chain rooted at f before handing it to Vulkan.
+    chain = re.search(r'\bvoid\s*\*\s*chain\s*=\s*&f\s*;.*?\bci\.pNext\s*=\s*chain\s*;', device, re.S)
+    if 'ci.pNext = &f;' not in device and not chain:
+        failures.append('create_device: the feature chain rooted at f does not reach vkCreateDevice')
     if re.search(r'\.shader(StorageImage|UniformTexelBuffer|StorageTexelBuffer)ArrayNonUniformIndexing\s*=[^=]', main):
         failures.append('vk_main.cpp switches a nonuniform indexing feature off')
     return failures

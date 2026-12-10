@@ -364,9 +364,23 @@ def check_update(tools):
         say("@@update", "current", have)
 
 
+def _reserved_builder_name(name):
+    """Reject names Windows cannot safely create, including on Python before 3.13."""
+    import ntpath
+
+    isreserved = getattr(ntpath, "isreserved", None)
+    if isreserved is not None:
+        return isreserved(name)
+    if name.endswith((" ", ".")) or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name):
+        return True
+    stem = name.split(".", 1)[0].rstrip(" ").upper()
+    if stem in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}:
+        return True
+    return len(stem) == 4 and stem[:3] in {"COM", "LPT"} and stem[3] in "123456789\u00b9\u00b2\u00b3"
+
+
 def extract_builder(archive, dest):
     """Unpack the package's single top folder into an empty staging directory."""
-    import ntpath
     import stat
 
     with zipfile.ZipFile(archive) as package:
@@ -381,7 +395,7 @@ def extract_builder(archive, dest):
                 say("@@builder-progress", "Unpacking", str(percent) + "%")
                 last = percent
             parts = entry.filename.rstrip("/").split("/")
-            if (parts[0] != root or any(not p or p in (".", "..") or "\\" in p or ntpath.isreserved(p) for p in parts)
+            if (parts[0] != root or any(not p or p in (".", "..") or "\\" in p or _reserved_builder_name(p) for p in parts)
                     or stat.S_ISLNK(entry.external_attr >> 16) or (len(parts) == 1 and not entry.is_dir())):
                 raise ValueError("The Builder ZIP has an invalid file path.")
             target = os.path.join(dest, *parts[1:])

@@ -557,6 +557,12 @@ def compiled_checks(cc):
     head = '#include "a64.h"\nvoid f_callee(Ctx *A64_NOESC);\nvoid f_tail(Ctx *A64_NOESC);\n'
     with tempfile.TemporaryDirectory() as d:
         P = Programs(cc, d)
+        # This is the same feature guard the generated C evaluates, not a guessed Clang version.
+        features = subprocess.run([cc, "-E", "-P", "-x", "c", "-"], text=True, check=True, capture_output=True,
+                                  input=SG.DIRECT_IF + "\n1\n#else\n0\n#endif\n")
+        direct_available = features.stdout.strip() == "1"
+        if not direct_available:
+            print("Clang lacks the direct-call attributes; generated direct code is checked in fallback mode")
         # 1. written shapes (each program in both modes: the pieces jumping to each other, and the trampoline)
         for k in range(4):
             fn = gen_function("f_00000001", random.Random(100 + k), blocks=50 + 20 * k)
@@ -594,7 +600,7 @@ def compiled_checks(cc):
                 P.run("emitted with locals %d, %s, %s (%d pieces)" % (k, what, mode, st["pieces"]),   # (the tag names the exe: no colon)
                       {"orig.c": decl + text, "split.c": split}, main_name, other, stubs)
                 if k == 0:
-                    P.hops(mode, split, "s_%08x_" % (MAIN + 0x0F000000), direct)
+                    P.hops(mode, split, "s_%08x_" % (MAIN + 0x0F000000), direct and direct_available)
         # 3. build.py's compile_one with the split flag
         import build
         big = big_source("f_00002000")

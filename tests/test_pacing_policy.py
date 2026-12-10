@@ -41,6 +41,7 @@ void hos_log(const char*, ...) {}
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 int hos_ini_option(const char*, int fallback) { return fallback; }
 bool per_frame = false;
+void rx_option_set(int, int) {} // Online/scene forced overrides are not saved by this fixture.
 int rx_option(int id, int fallback) {
     if (id == HOS_OPT_FPS_CAP) return opts.fps_cap;
     if (id == 0) return !per_frame;
@@ -50,7 +51,10 @@ int rx_option(int id, int fallback) {
 // Only the fields touched by the host's game-time/limiter code have meaning here.
 constexpr uint64_t MODULE = 0x1000;
 alignas(8) unsigned char guest[0x4000];
-#define GP(address) (guest + (address))
+#define GP(address) (reinterpret_cast<char*>(guest + (address)))
+uint64_t recomp_load64(Ctx*, uint64_t) { return 0; } // No scripted event is active in these rows.
+static int wonder_online_hold;
+static uint64_t hos_wonder_step_probe;
 volatile uint64_t hos_gfx_module = MODULE, hos_res_module, hos_step_probe = 0x2000;
 volatile int hos_fixed_resolution, hos_dynres_runs, hos_scene_rgba16f;
 volatile float hos_text_scale, hos_camera_scale;

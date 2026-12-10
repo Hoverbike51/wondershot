@@ -123,12 +123,12 @@ def main():
         path = Path(temp) / 'test.c'
         exe = Path(temp) / ('test.exe' if sys.platform == 'win32' else 'test')
         path.write_text(source, encoding='utf-8')
-        subprocess.run([args.cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', str(path), '-o', str(exe)], check=True)
+        subprocess.run([args.cc, '-std=c11','-D_CRT_SECURE_NO_WARNINGS', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', str(path), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
         if sys.platform == 'win32' and helper:
             path.write_text('#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <stdlib.h>\n' + helper +
                             '\nint probe(const WCHAR *id,char *s){return monitor_friendly_name(id,s,256);}\n', encoding='utf-8')
-            subprocess.run([args.cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsyntax-only', str(path)], check=True)
+            subprocess.run([args.cc, '-std=c11','-D_CRT_SECURE_NO_WARNINGS', '-Wall', '-Wextra', '-Werror', '-fsyntax-only', str(path)], check=True)
             print('Friendly-name helper: real Windows header syntax passed')
 
 if __name__ == '__main__':

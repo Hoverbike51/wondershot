@@ -1,4 +1,4 @@
-"""The Insert menu's Speaker layout (Auto, Stereo, 5.1, Mono) reaches the speakers the game is told about (host/nn_audio.c).
+"""Wonder uses stereo game mixing even with inherited Speaker layout options or a surround device.
 
 The real au_speakers and au_menu_output from host/nn_audio.c and the menu's ini_key, tx_audio_output and hn_audio_output
 from gpu/vk/vk_menu.cpp are compiled together: the fixture saves the row's choice under the key the menu would write, then
@@ -111,21 +111,14 @@ int main(int argc, char **argv) {
 
 # (saved audio_output or "-" for no longshot_options.ini, HOS_AUDIO_CHANNELS or None, the default output's channels,
 #  the speakers the game is told, whether the device was asked, what the log says)
-CASES = (
-    ("-", None, 6, 6, 1, "the selected/default output has 6 channels"),
-    ("-", None, 2, 2, 1, "the selected/default output has 2 channels"),
-    ("0", None, 8, 6, 1, "the selected/default output has 8 channels"),
-    ("0", None, 2, 2, 1, "the selected/default output has 2 channels"),
-    ("1", None, 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),
-    ("2", None, 2, 6, 0, "5.1 for the game (the Insert menu's Speaker layout)"),
-    ("3", None, 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),
-    ("4", None, 6, 2, 0, "stereo for the game (the Insert menu's Speaker layout)"),   # clamped to Mono
-    ("3", "6", 2, 6, 0, "5.1 for the game (HOS_AUDIO_CHANNELS)"),
-    ("missing", None, 6, 6, 1, "the selected/default output has 6 channels"),
-    ("-1", None, 6, 6, 1, "the selected/default output has 6 channels"),
-    ("2", "2", 6, 2, 0, "stereo for the game (HOS_AUDIO_CHANNELS)"),
-    ("1", "6", 2, 6, 0, "5.1 for the game (HOS_AUDIO_CHANNELS)"),
-    ("-", "6", 2, 6, 0, "5.1 for the game (HOS_AUDIO_CHANNELS)"),
+CASES = tuple(
+    (saved, env, device, 2, 0, "Wonder is stereo only")
+    for saved, env, device in (
+        ("-", None, 6), ("-", None, 2), ("0", None, 8),
+        ("1", None, 6), ("2", None, 2), ("3", None, 6),
+        ("4", None, 6), ("missing", None, 6), ("-1", None, 6),
+        ("2", "2", 6), ("1", "6", 2), ("-", "6", 2),
+    )
 )
 
 
@@ -161,7 +154,7 @@ def main():
         between(module, "const char* tx_audio_output(int v) {", "void refresh_outputs() {") + \
         between(menu, "const char* ini_key(const Row& r) {", "// (longshot) the controls, kept by the host")
     menu_part += output_engine(ROOT, "/// The choice of size w x h:")   # (the output module's, #1633)
-    menu_part += between(menu, "int row_restart_value(const Row& r) {", "void restart_init() {")
+    menu_part += between(menu, "int row_restart_value(const Row& r) {", "bool prompts_are_live() {")
     assert "restart_state.add(row_restart_value(rows[i]))" in menu
     assert "now[restart_slot[i]] = row_restart_value(rows[i]);" in menu
     with tempfile.TemporaryDirectory(prefix="audio-output-menu-") as tmp:
@@ -179,8 +172,7 @@ def main():
             if env_channels is not None:
                 env["HOS_AUDIO_CHANNELS"] = env_channels
             subprocess.run([str(exe), name, saved, str(device), str(want), str(asked), log], cwd=work, env=env, check=True)
-    print("PASS: Speaker layout: a restart row; Auto follows the device, Stereo/Mono use two speakers, 5.1 uses six, HOS_AUDIO_CHANNELS "
-          "over them")
+    print("PASS: inherited Speaker layout, device channels and HOS_AUDIO_CHANNELS cannot select surround game mixing in Wonder")
 
 
 if __name__ == "__main__":

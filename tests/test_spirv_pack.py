@@ -67,13 +67,13 @@ def check_cache_source():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--cxx", default="clang++")
+    ap.add_argument("--cxx", default="g++")
     args = ap.parse_args()
     check_cache_source()
     with tempfile.TemporaryDirectory(prefix="spirv-pack-") as tmp:
         folder = Path(tmp)
         exe = folder / "check.exe"
-        subprocess.run([args.cxx, "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-D_CRT_SECURE_NO_WARNINGS",
+        subprocess.run([args.cxx, "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-pthread", "-D_CRT_SECURE_NO_WARNINGS",
                         "-I" + str(ROOT / "gpu/vk"), str(ROOT / "tests/spirv_pack_test.cpp"), "-o", str(exe)], check=True, cwd=folder)
         ran = subprocess.run([str(exe), str(folder / "store")], capture_output=True, text=True, timeout=60)
         if ran.returncode != 0 or "ok" not in ran.stdout:

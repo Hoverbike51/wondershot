@@ -243,7 +243,7 @@ def check(exe, cases=CASES):
             bad.append("%s: exit %s\n%s" % (label, code, out.strip()[-600:]))
         elif line and line not in out:
             bad.append("%s: expected %r\n%s" % (label, line, out.strip()[-600:]))
-        elif case == "env" and env.get(OWN) == "1" and ("RX_VK_RECORDER_OWN=1)" not in out or "RX_VK_RECORDER_IDLE=wait)" not in out):
+        elif case == "env" and env.get(OWN) == "1" and ("RX_VK_RECORDER_OWN=1" not in out or "waits on the ring after" not in out):
             bad.append("%s: the recorder's log line does not name the switches\n%s" % (label, out.strip()[-600:]))
     return bad
 

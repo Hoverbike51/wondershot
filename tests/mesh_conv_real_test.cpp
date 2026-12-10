@@ -81,7 +81,7 @@ bool bind_descriptors(VkCommandBuffer, int, Program&) { return true; }
 void push_constants(VkCommandBuffer, Program&, void*, uint32_t) {}
 void fallback_warp_counters(VkCommandBuffer, const FallbackBuffers&) {}
 template<class... T> void logf(const char*, T...) {}
-constexpr int log_debug = 0;
+[[maybe_unused]] constexpr int log_debug = 0;
 template<class... T> void logf_at(int, const char*, T...) {}
 
 #include "mesh_conv_real.inc"

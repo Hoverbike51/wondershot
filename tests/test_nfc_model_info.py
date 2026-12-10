@@ -90,7 +90,11 @@ int main(void) {
 
 class NfcModelInfo(unittest.TestCase):
     def test_model_number_and_output_contract(self):
-        compiler = shlex.split(os.environ.get("CC", ""))
+        cc = os.environ.get("CC", "")
+        actual = shutil.which(cc) if cc else None
+        compiler = [actual] if actual else shlex.split(cc, posix=os.name != "nt")
+        if compiler and os.name == "nt":
+            compiler[0] = compiler[0].strip('"')
         if not compiler:
             found = shutil.which("gcc") or shutil.which("clang")
             if not found:

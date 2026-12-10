@@ -1,11 +1,11 @@
 """udmabuf permission warnings reach stderr once, including when startup redirects the log."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 
 RUN_ALL_ARGS = ["--cc", "gcc"]
-RUN_ALL_SKIP = {"windows": "Linux startup stderr duplication (POSIX file descriptors)"}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -16,8 +16,14 @@ def main():
     src = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
     start = src.index('const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);')
     code = src[src.index("\n", start):src.index("if (u >= 0)", start)]
-    redirect = src[src.index("startup_stderr = fcntl("):src.index("/* (opened first: freopen closes stderr")]
-    redirect = redirect.replace("#endif", "")
+    start = src.index("startup_stderr = fcntl(")
+    redirect = src[start:src.index(";", start) + 1]
+    assert "fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 0)" in redirect, "startup must preserve the original stderr"
+    assert "EACCES" in code and "EPERM" in code, "only a permission error should warn"
+    assert "dprintf(startup_stderr," in code and "hos_log(" in code, "warning must reach both stderr and the log"
+    if os.name == "nt":
+        print("PASS: Linux warning wiring; POSIX descriptor fixture not run on Windows (requires fcntl and /dev/null)")
+        return
     fixture = r'''
 #define _GNU_SOURCE
 #include <errno.h>

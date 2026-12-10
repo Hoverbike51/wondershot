@@ -102,7 +102,8 @@ constexpr uint32_t kCompressedKind = 16;
 // (the shader store, gpu/vk/spirv_pack.h, as vk_progcache.cpp has it: on when the runner names a folder for it, a second
 // argument. Each stage's SPIR-V is then a reference to it, and every read takes it from there)
 #include "../gpu/vk/spirv_pack.h"
-spirv_pack::Store store;
+// Match the renderer: do not destroy the store from a global destructor after TLS teardown.
+spirv_pack::Store& store = *new spirv_pack::Store;
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
@@ -172,7 +173,7 @@ void release_accepted(std::vector<std::unique_ptr<Program>>& programs) {
 }
 int main(int argc, char** argv) {
     CHECK(argc == 2 || argc == 3);
-    disk_in = disk_out = std::tmpfile();
+    disk_in = disk_out = std::fopen("fixture-cache.bin", "w+b");
     CHECK(disk_in);
     const std::string scenario = argv[1];
     disk_zstd = scenario == "compressed";
@@ -213,6 +214,8 @@ int main(int argc, char** argv) {
     for (const auto& [module, count] : destroyed) { (void)module; CHECK(count == 1); }
     // (every stage's code is the one word 0x07230203: one blob for all of them, kept once)
     if (store_on) CHECK(store.blob_count() == 1);
+    // Close before the test thread leaves, while its shader-store read handle is still alive.
+    store.close();
     CHECK(std::fclose(disk_in) == 0);
     std::puts("PASS: no live, invalid or double-destroyed module");
 }

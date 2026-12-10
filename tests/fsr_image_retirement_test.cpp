@@ -75,6 +75,7 @@ void end_pass(VkCommandBuffer) {}
 void flush_ub_updates(VkCommandBuffer) {}
 void memory_end_submission(VkCommandBuffer, uint64_t) {}
 void full_barrier(VkCommandBuffer, const char*) {}
+void host_read_barrier(VkCommandBuffer) {}  // no mapped readback in this image ownership fixture
 void logf(const char*, ...) {}
 void device_lost() { need(false, "unexpected device loss"); }
 void note_timeline_sent(uint64_t) {}

@@ -43,6 +43,7 @@ static int failures = 0;
 static std::vector<std::string> logged;
 
 namespace mkwvk {
+bool menu_hdr_on() { return false; }
 void logf(const char* fmt, ...) {
     char line[512];
     va_list ap;
@@ -59,15 +60,15 @@ int vx[8];
 const char* tx_level(int v) { static const char* t[] = {"Low", "Medium", "High", "Ultra"}; return t[v & 3]; }
 namespace core {
 Row rows[] = {
-    {TAB_GRAPHICS, "Quality preset", &vx[0], 0, 3, 1, tx_level, "Sets the rest."},
+    {TAB_GRAPHICS, "Fixture preset", &vx[0], 0, 3, 1, tx_level, "Sets the rest."},
     {TAB_GRAPHICS, "Resolution and upscaling", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, false, true, -1, true},
     {TAB_GRAPHICS, "Upscaler", &vx[1], 0, 3, 1, tx_level, "Who draws the picture."},
-    {TAB_GAMEPLAY, "Text speed", &vx[2], 0, 3, 1, tx_level, "How fast text goes."},
+    {TAB_GAMEPLAY, "Fixture speed", &vx[2], 0, 3, 1, tx_level, "How fast text goes."},
     {TAB_GRAPHICS, "Screen", nullptr, 0, 0, 0, nullptr, nullptr, nullptr, false, true, -1, true},
     {TAB_GRAPHICS, "HDR", &vx[3], 0, 2, 1, tx_level, "High dynamic range.", nullptr, true},
-    {TAB_CONTROLS, "Motion", nullptr, 0, 0, 0, nullptr, "Opens the Motion page."},
+    {TAB_CONTROLS, "Open controls", nullptr, 0, 0, 0, nullptr, "Opens the Motion page."},
     {TAB_MOTION, "Gyro aiming", &vx[4], 0, 1, 1, tx_level, "Aims with the controller."},
-    {TAB_GAMEPLAY, "Bug report", nullptr, 0, 0, 0, nullptr, "Saves a report."},   // (the table's last, as vk_menu.cpp's)
+    {TAB_GAMEPLAY, "Fixture action", nullptr, 0, 0, 0, nullptr, "Saves a report."},   // (the table's last, as vk_menu.cpp's)
 };
 } // namespace core
 '''
@@ -116,15 +117,15 @@ int main() {
     for (int i = 0; i < kCoreRows; i++)
         CHECK(rows[i].name == core::rows[i].name && rows[i].value == core::rows[i].value && rows[i].text == core::rows[i].text &&
               !rows[i].setting);
-    CHECK(!strcmp(rows[kCoreRows - 1].name, "Bug report"));   // (its own table's last row, at its index)
+    CHECK(!strcmp(rows[kCoreRows - 1].name, "Fixture action"));   // (its own table's last row, at its index)
     CHECK(order(TAB_MOTION) == "Gyro aiming" && order(TAB_NFC).empty());
     CHECK(menu::diagnostics().empty());
     for (const auto& d : menu::diagnostics()) fprintf(stderr, "  diagnostic: %s\n", d.c_str());
 #ifndef WITH_MODULE
     CHECK(std::size(rows) == (size_t)kCoreRows);
-    CHECK(order(TAB_CONTROLS) == "Motion");
-    CHECK(order(TAB_GRAPHICS) == "Quality preset|Resolution and upscaling|Upscaler|Screen|HDR");
-    CHECK(order(TAB_GAMEPLAY) == "Text speed|Bug report");
+    CHECK(order(TAB_CONTROLS) == "Open controls");
+    CHECK(order(TAB_GRAPHICS) == "Fixture preset|Resolution and upscaling|Upscaler|Screen|HDR");
+    CHECK(order(TAB_GAMEPLAY) == "Fixture speed|Fixture action");
     for (int t = 0; t <= TAB_PAGE; t++) {   // (each tab: the table's own rows of it, in the table's order)
         std::vector<int> own;
         for (int i = 0; i < kCoreRows; i++) if (core::rows[i].tab == t) own.push_back(i);
@@ -135,9 +136,9 @@ int main() {
 #else
     // (the peak, the white, the button, Extras' heading and its row, the Motion page's row; not the line)
     CHECK(std::size(rows) == (size_t)kCoreRows + 6);
-    CHECK(order(TAB_GRAPHICS) == "Quality preset|Resolution and upscaling|HDR peak|Upscaler|Screen|HDR|HDR paper white|Test HDR");
-    CHECK(order(TAB_CONTROLS) == "Motion|Motion");   // (the table's own Motion row, then the module's)
-    CHECK(order(TAB_GAMEPLAY) == "Text speed|Bug report|Extras|Extra");
+    CHECK(order(TAB_GRAPHICS) == "Fixture preset|Resolution and upscaling|HDR peak|Upscaler|Screen|HDR|HDR paper white|Test HDR");
+    CHECK(order(TAB_CONTROLS) == "Open controls|Motion");   // (the table's own Motion row, then the module's)
+    CHECK(order(TAB_GAMEPLAY) == "Fixture speed|Fixture action|Extras|Extra");
     int seen = 0;
     for (const Row& r : rows) seen += r.setting != nullptr;
     CHECK(seen == 5);

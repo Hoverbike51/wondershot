@@ -372,12 +372,12 @@ def wiring_checks():
             fail("host/rx_backend.c: " + entry + " does not use the shared present dispatch")
     table = re.sub(r"/\*.*?\*/", "", block(backend, "static const MkwVkHost vk_host = {"), flags=re.S)
     names = [v.strip() for v in table.split(",") if re.fullmatch(r"\w+", v.strip())]
-    if "hos_ab_frame" not in names or names[names.index("hos_ab_frame") + 1:] != [
+    if "hos_ab_frame" not in names or names[names.index("hos_ab_frame") + 1:names.index("hos_ab_frame") + 8] != [
             "hos_mod_info", "hos_mod_edit", "hos_mods_changed", "hos_cheat_info", "hos_cheat_set",
             "host_ab_value", "nvn_output_preview_request"]:
         fail("host/rx_backend.c: vk_host does not have hos_ab_frame (MkwVkHost.ab_frame, version 34) right before the "
              "Mods tab's functions, and host_ab_value (ab_value, version 36) after them")
-    if "static int host_ab_value(const char *name, int normal) { return hos_ab_value(name, normal); }" not in backend:
+    if "return hos_ab_value(name, normal);" not in block(backend, "static int host_ab_value("):
         fail("host/rx_backend.c: host_ab_value is not hos_ab_value")
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
     if int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1)) < 36 or \
@@ -385,7 +385,7 @@ def wiring_checks():
                           r"    int \(\*mod_info\)\(", api, re.S) or \
             ("int (*ab_value)(const char *name, int normal);\n"
              "    /* Version 41: request a live output preview. */\n"
-             "    int (*output_preview_request)(uint32_t width, uint32_t height);\n} MkwVkHost;") not in api:
+             "    int (*output_preview_request)(uint32_t width, uint32_t height);") not in api:
         fail("gpu/vk/vk_api.h: MkwVkHost does not have ab_frame at version 34 right before the Mods tab's functions, and "
              "ab_value (version 36) before the output preview callback")
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
@@ -405,6 +405,15 @@ def wiring_checks():
             found.setdefault(m.group(1), []).append(path.relative_to(ROOT).as_posix())
             if "host->version >= 36 && host->ab_value" not in text:
                 fail("%s: ab_value is asked of a host older than version 36" % path.relative_to(ROOT).as_posix())
+    # These dispatch through the same host ABI callback, but explicitly
+    # return Wonder's viewport data before the A/B switch handler.
+    viewport_keys = {"WONDER_VIEW_AGE", "WONDER_VIEW_X", "WONDER_VIEW_Y"}
+    viewport_route = block(backend, "static int host_ab_value(")
+    if 'strncmp(name, "WONDER_VIEW_", 12)' not in viewport_route or "return hos_wonder_view_value(name + 12, normal);" not in viewport_route:
+        fail("Wonder viewport ABI must dispatch separately from A/B switches")
+    for key in viewport_keys:
+        if found.pop(key, None) != ["gpu/vk/vk_draw.cpp"]:
+            fail("unexpected Wonder viewport reader for " + key)
     if {k: v for k, v in found.items()} != {k: [v] for k, v in WIRED.items()}:
         fail("the switches wired to hos_ab_value are %r, not %r (a switch whose value sets something up once may not be)"
              % (found, WIRED))

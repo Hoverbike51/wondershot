@@ -85,6 +85,8 @@ unsigned available = (1u << ur::kUpscalers) - 1;
 int upscaler() { return available & ur::bit(opts.dlss) ? opts.dlss : (int)ur::GAME; }
 unsigned upscalers_available() { return available; }
 bool row_fixed(const int*) { return false; }
+bool prompts_are_live() { return false; } // None of the four rows is Button prompts.
+/* ROW_RESTART */
 struct Out { uint32_t w, h; };
 Out shown_output() { return {1920, 1080}; }
 Out output_at(int) { return shown_output(); }
@@ -108,6 +110,13 @@ int dlss_fg_most() { return 0; }
 int framegen_capped(int framegen, int) { return framegen; }
 int aspect_for_choice(int) { return opts.ultrawide; }
 int ultrawide_read = 0, aspect_started = 0;
+// Only ordinary numeric aspect values and non-Yoshi rows are in these cases.
+int aspect_window_value() { return -1; }
+constexpr int HOS_WONDER_WINDOW_ASPECT = 2;
+bool yoshi_key(const char*) { return false; }
+bool yoshi_transient(const int*) { return false; }
+void yoshi_save(FILE*) {}
+bool yoshi_load_line(const char*, const char*) { return false; }
 bool aspect_follows_host(int) { return false; }
 Out size_of(Out o) { return o; }
 namespace dm { int ratio_name(Out) { return 0; } }
@@ -142,10 +151,10 @@ std::string mic_key(const char* v) { return v; }
 void mic_tell_host() {}
 void refresh_mics() {}
 int rumble_step(int v) { return v; }
-constexpr int HOS_KEY_N = 1, HOS_SW_N = 1, HOS_SW_PLUS = 10, HOS_SW_MINUS = 11, HOS_BIND_PAD = 0, HOS_BIND_KEY = 1, HOS_BIND_SPRINT_AUTO = 2;
+constexpr int HOS_KEY_N = 1, HOS_SW_N = 1, HOS_SW_PLUS = 10, HOS_SW_MINUS = 11, HOS_BIND_PAD = 0, HOS_BIND_KEY = 1, HOS_BIND_SPRINT_AUTO = 2, HOS_BIND_PAD_P2 = 8;
 constexpr int HOS_KEY_OC_NOTE_L = 1, HOS_KEY_OC_NOTE_X = 1, HOS_KEY_TOGGLE_HUD = 1, HOS_KEY_SPRINT = 1;   /* outside the stub's one row */
 const char* bind_names[1] = {"a"};
-struct Host { int (*binding)(int, int, int); float (*aspect_ratio)(); void (*audio_output_select)(const char*);
+struct Host { int (*binding)(int, int, int); int (*pad_wanted)(int, char*, size_t) = nullptr; float (*aspect_ratio)(); void (*audio_output_select)(const char*);
               void (*monitor_select)(const char*); } *host = nullptr;
 bool can_bind() { return false; }
 // (the Controls page's Toggle column, as vk_menu.cpp's: the Switch's buttons but Plus and Minus; the stub's Sprint is past them)
@@ -169,9 +178,11 @@ void restart() {
     auto_for = auto_tuned = 0;
     auto_tuning = {};
     // The hardware stand-ins (auto_choice and auto_fp) describe the same PC after a restart.
-    bool has_options = false, has_output = false, has_memory_budget = false;
+    bool has_options = false, has_output = false;
+    bool has_low_end_mode = false, old_weak_laptop_mip_trim = false;
     /* LOAD */
-    CHECK(has_options && !has_output && has_memory_budget);
+    if (!has_low_end_mode && old_weak_laptop_mip_trim) opts.low_end_mode = 1;
+    CHECK(has_options && !has_output);
 }
 void apply_pad_layout(int) {}
 int detect_pad_layout() { return opts.pad_layout; }
@@ -378,13 +389,23 @@ int main(int argc, char** argv) {
         available = all_engines;
         menu_auto_tune(10, 200, 60);
         CHECK(opts.preset == kAutoPreset && opts.resolution == 5 && active_scale() == 5833);
-        auto_tuning.steps = 1;
-        auto_tuning.went_down = true;
+        // Older Longshot builds persisted tuning data. Wonder drops these
+        // keys rather than carrying another game's tuning decisions across boots.
+        FILE* legacy = std::fopen(ini_file.c_str(), "a");
+        if (!legacy) { CHECK(false); return 1; }
+        std::fputs("memory_budget=2\nauto_for=2916\nauto_tuned=2916\nauto_steps=1\n", legacy);
+        std::fclose(legacy);
         save();
         restart();
         CHECK(opts.preset == kAutoPreset && opts.resolution == 5);
-        CHECK(auto_for == auto_fp && auto_tuned == auto_fp);
-        CHECK(auto_tuning.steps == 1 && auto_tuning.went_down);
+        CHECK(auto_for == 0 && auto_tuned == 0 && auto_tuning.steps == 0);
+        FILE* saved = std::fopen(ini_file.c_str(), "r");
+        if (!saved) { CHECK(false); return 1; }
+        char line[512];
+        while (std::fgets(line, sizeof line, saved))
+            CHECK(std::strncmp(line, "memory_budget=", 14) && std::strncmp(line, "auto_for=", 9) &&
+                  std::strncmp(line, "auto_tuned=", 11) && std::strncmp(line, "auto_steps=", 11));
+        std::fclose(saved);
         if (via_bridge) bridge_to(ur::GAME);
         else arrow_to(ur::GAME);
         CHECK(opts.preset == 0 && opts.resolution == 5 && active_scale() == 5000);
@@ -424,7 +445,7 @@ def fixture(source):
         "WALK": block(menu, walk_at),
     }
     for marker, name in (("INI_KEY", "const char* ini_key"), ("SAVE", "void save"),
-                         ("STOPS", "bool stops_at_ends"), ("PRESET", "void apply_preset"),
+                         ("ROW_RESTART", "bool row_needs_restart"), ("STOPS", "bool stops_at_ends"), ("PRESET", "void apply_preset"),
                          ("APPLY_AUTO", "void apply_auto"), ("AUTO_TUNE", "void menu_auto_tune"),
                          ("SET_ROW", "void set_row"), ("BRIDGE", "int menu_setting_set"),
                          ("RESOLUTION_SCALE", "int resolution_scale"), ("RESOLUTION_AUTO", "bool resolution_auto"),

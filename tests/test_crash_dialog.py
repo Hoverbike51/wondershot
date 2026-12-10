@@ -70,7 +70,7 @@ static void facts_of(const char *path, HosCrashLog *f) {
     }
     free(text);
 }
-int main(int argc, char **argv) {
+static int fixture_main(int argc, char **argv) {
     const char *cmd = argv[1];
     if (!strcmp(cmd, "args")) {
         HosCrashArgs a;
@@ -223,7 +223,7 @@ MENU_REDACT = r"""
 #include <cstdio>
 #include <fstream>
 #include <string>
-int main(int argc, char **argv) {
+static int fixture_main(int argc, char **argv) {
     (void)argc;
     std::ifstream f(argv[4], std::ios::binary);
     std::string line;
@@ -231,8 +231,41 @@ int main(int argc, char **argv) {
         const std::string out = mkwvk::bug_report::redact(line + "\n", argv[1], argv[2], argv[3][0] == '1');
         std::fwrite(out.data(), 1, out.size(), stdout);
     }
+    return 0;
 }
 """
+
+# MinGW's narrow argv goes through the user's ANSI code page. The production
+# crash helper consumes UTF-8 here, so convert the actual wide arguments and
+# keep the Unicode quote/redaction cases intact on Windows.
+UTF8_ENTRY = r"""
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdlib.h>
+#ifdef __cplusplus
+extern "C"
+#endif
+int wmain(int argc, wchar_t **wide) {
+    char **argv = (char **)calloc((size_t)argc + 1, sizeof *argv);
+    if (!argv) return 2;
+    int code = 2;
+    int i = 0;
+    for (; i < argc; ++i) {
+        const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, NULL, 0, NULL, NULL);
+        if (!bytes || !(argv[i] = (char *)malloc((size_t)bytes))) break;
+        if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, argv[i], bytes, NULL, NULL)) break;
+    }
+    if (i == argc) code = fixture_main(argc, argv);
+    for (int k = 0; k < argc; ++k) free(argv[k]);
+    free(argv);
+    return code;
+}
+#else
+int main(int argc, char **argv) { return fixture_main(argc, argv); }
+#endif
+"""
+
 
 DRIVER = r"""
 #ifndef _GNU_SOURCE
@@ -258,8 +291,9 @@ void hos_log(const char *fmt, ...) {
     fputc('\n', stderr);
 }
 void hos_log_flush(void) {}
-/* (host/options_path.c: the run's settings file; none here, so the helper reads the game folder's, as a helper given none) */
-const char *hos_options_file(void) { return ""; }
+/* The fixture chooses this run's settings file before starting the helper, as host/options_path.c does. */
+static char options_path[4096];
+const char *hos_options_file(void) { return options_path; }
 static void note(const char *kind, const char *text) {
     const char *out = getenv("CRASH_TEST_OUT");
     FILE *f = out ? fopen(out, "ab") : NULL;
@@ -304,6 +338,7 @@ int main(int argc, char **argv) {
     }
     /* the game: driver <game folder> <how it ends> [log lines...] */
     const char *dir = argv[1], *mode = argv[2];
+    snprintf(options_path, sizeof options_path, "%s/longshot_options.ini", dir);
     char logs[4096], log[4200];
     snprintf(logs, sizeof logs, "%s/logs", dir);
     mkdir(logs, 0700);
@@ -794,7 +829,8 @@ def logic_checks(exe, menu, tmp, form):
         lines = ["Longshot %s record 1" % kind, "version: v3.1.0", "run_id: " + RUN, "when: 20261114T101112Z"]
         lines += ["%s: %s" % kv for kv in values.items()] + ["record_complete: yes"]
         path = tmp / ("record-%d.txt" % len(list(tmp.glob("record-*.txt"))))
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # The binary crash writer emits LF even on Windows.
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         return path
 
     def log(*lines):
@@ -900,7 +936,7 @@ def logic_checks(exe, menu, tmp, form):
     q = parse_qs(urlsplit(url).query)
     assert (q["field:track"], q["field:where"], q["field:settings"]) == (["Release"], ["Kokiri Forest"], ["ultrawide=1\n"]), q
     template = (ROOT / ".forgejo/ISSUE_TEMPLATE/1-game-problem.yml").read_text(encoding="utf-8")
-    for option in ("Release", "Release candidate", "Nightly", "Built from source", "Crash, freeze or black screen"):
+    for option in ("Release", "Nightly", "Built from source", "Crash, freeze or black screen"):
         assert re.search(r"^\s+- " + re.escape(option) + r"$", template, re.M), "the form's dropdowns have " + option
     long_url = run(exe, "url", "T", "v1", "G", "S", "w" * 3000).strip()
     assert len(long_url) <= 2000 and "field:what" not in parse_qs(urlsplit(long_url).query) and "field:version=v1" in long_url, \
@@ -926,7 +962,7 @@ def behaviour(cc, tmp):
     home = tmp / "home" / "private-user"
     home.mkdir(parents=True)
     base = {k: v for k, v in os.environ.items() if not k.startswith(("HOS_", "RX_", "LONGSHOT_"))}
-    base.update(HOME=str(home), USER="private-user", HOS_SECRET_TOKEN="abc-secret", RX_VK_PACE="1")
+    base.update(HOS_CRASH_WATCH="1", HOME=str(home), USER="private-user", HOS_SECRET_TOKEN="abc-secret", RX_VK_PACE="1")
     count = [0]
 
     def game(mode, *lines, ends=1, buttons="", extra=None, folder=None, wait=True):
@@ -934,7 +970,9 @@ def behaviour(cc, tmp):
         folder = folder or home / ("game-%d" % count[0])
         folder.mkdir(exist_ok=True)
         out = folder / "out.txt"
-        env = dict(base, CRASH_TEST_OUT=str(out), CRASH_TEST_BUTTONS=buttons, **(extra or {}))
+        env = dict(base, CRASH_TEST_OUT=str(out), CRASH_TEST_BUTTONS=buttons) | (extra or {})
+        if env.get("HOS_CRASH_WATCH") is None:
+            env.pop("HOS_CRASH_WATCH", None)
         # (stderr not a file: hos_crash_record_start takes a regular file there for the game's log, as the game's own stderr is,
         # over the driver's logs/longshot_log.txt, and this check's output may be one)
         subprocess.run([str(exe), str(folder), mode, *lines], env=env, timeout=30, stderr=subprocess.DEVNULL)
@@ -1028,7 +1066,8 @@ def behaviour(cc, tmp):
         "the run's banner and run_id are not on disk before the direct-stderr startup diagnostics can write: on " \
         "Windows the batched logger lands after them and the startup-failure box loses its log (issue #1374, " \
         "review round three)"
-    for mode, extra in (("crash", {"HOS_HEADLESS": "1"}), ("crash", {"HOS_CRASH_WATCH": "0"}), ("prepare", {}),
+    for mode, extra in (("crash", {"HOS_HEADLESS": "1"}), ("crash", {"HOS_CRASH_WATCH": "0"}),
+                        ("crash", {"HOS_CRASH_WATCH": None}), ("prepare", {}),
                         ("crash", {"HOS_PGO": str(tmp / "pgo")}), ("crash", {"GAMESCOPE_WAYLAND_DISPLAY": "gamescope-0"}),
                         ("crash", {"XDG_CURRENT_DESKTOP": "gamescope"})):
         _, got = game(mode, ends=0, extra=extra)
@@ -1228,11 +1267,14 @@ def main():
         tmp = Path(t)
         suffix = ".exe" if os.name == "nt" else ""
         exe, menu = tmp / ("fixture" + suffix), tmp / ("menu" + suffix)
-        (tmp / "fixture.c").write_text(FIXTURE, encoding="utf-8")
-        (tmp / "menu.cpp").write_text(MENU_REDACT, encoding="utf-8")
-        subprocess.run([args.cxx, "-x", "c", "-std=c11", "-D_CRT_SECURE_NO_WARNINGS", "-Wall", "-Wextra", "-Werror", "-I",
+        (tmp / "fixture.c").write_text(FIXTURE + UTF8_ENTRY, encoding="utf-8")
+        (tmp / "menu.cpp").write_text(MENU_REDACT + UTF8_ENTRY, encoding="utf-8")
+        # Use the wide CRT entry point without changing unrelated Win32 API
+        # selection in the production code compiled beside the fixture.
+        win_entry = ["-municode", "-UUNICODE", "-U_UNICODE"] if os.name == "nt" else []
+        subprocess.run([args.cxx, "-x", "c", "-std=c11", *win_entry, "-D_CRT_SECURE_NO_WARNINGS", "-Wall", "-Wextra", "-Werror", "-I",
                         str(ROOT / "host"), str(tmp / "fixture.c"), "-o", str(exe)], check=True, timeout=120)
-        subprocess.run([args.cxx, "-std=c++20", "-O1", *([] if os.name == "nt" else ["-pthread"]), "-I", str(ROOT / "gpu/vk"),
+        subprocess.run([args.cxx, "-std=c++20", "-O1", *win_entry, *([] if os.name == "nt" else ["-pthread"]), "-I", str(ROOT / "gpu/vk"),
                         str(tmp / "menu.cpp"), str(ROOT / "gpu/vk/vk_bug_report.cpp"), "-o", str(menu)], check=True, timeout=180)
         logic_checks(exe, menu, tmp, form)
         if os.name == "nt":

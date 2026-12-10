@@ -54,7 +54,7 @@ def main():
     six = src[src.index("HLE(_ZN2nn3hid22GetSixAxisSensorStates"):]
     six = six[:six.index("\n}\n")]
     gate = six.find("motion_counts(game_in_front()")
-    read = six.find("hos_sdl_motion_history(h, count)")
+    read = six.find("hos_sdl_motion_history(pl, h, count)")
     if gate < 0 or read < 0 or gate > read or "count && counts ?" not in six:
         sys.exit("FAIL: GetSixAxisSensorStates reads the pad's motion without asking motion_counts first")
 

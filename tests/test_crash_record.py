@@ -48,7 +48,7 @@ def source_contract():
     writer = block((ROOT / "host/hos_crash_record.c").read_text(encoding="utf-8"), "int hos_crash_record_write(")
     assert "hos_log(" not in writer and "hos_crash_record_log_notes(" not in writer
     renderer = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    replay = block(renderer, "[[noreturn]] void replay_fatal(")
+    replay = block(renderer, "[[noreturn]] void replay_fatal(const char* why) {")
     assert replay.index('logf("vk: FATAL:') < replay.index("std::_Exit(3)")
     assert 'strstr(buf, "VK_ERROR_DEVICE_LOST") ? "device lost"' in threads
     logger = block(threads, "static void hos_vlog(")
@@ -92,7 +92,7 @@ def source_contract():
         "hos_relaunch.c": ["ExitProcess(0);"],
         "hos_svc.c": ["ExitProcess(0);"],
         "hos_thread.c": ["ExitProcess(3);"],  # fatal: record, not a clean end
-        "posix/display_sdl.c": ["ExitProcess(1);"],
+        "posix/display_sdl.c": ["_exit(0);", "ExitProcess(1);"], # X11 disconnect exits cleanly
         "windows_stop.c": ["TerminateProcess(GetCurrentProcess(), 0);",
                            "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);"],
         "posix/win32_posix.c": ["_exit((int)code);", "ExitProcess(code);"],  # platform implementations
@@ -224,7 +224,7 @@ def main():
             result = run(folder, mode, 3 if mode == "fatal" or mode in device_modes else None if mode in ("crash", "signal", "abort", "heap") else 0)
             paths = records(folder); assert len(paths) == 1, (mode, paths)
             text, values = checked_record(paths[0])
-            assert "[hos host] run_id: " + values["run_id"] + "\n" in result.stderr
+            assert "[hos host] run_id: " + values["run_id"] + "\n" in result.stderr, (mode, values["run_id"], result.stderr)
             assert values["dump"] == "off"
             if mode == "bounds":
                 assert values["thread"] == "unknown" and values["module_offset"] == "unknown"
@@ -261,8 +261,12 @@ def main():
         for mode in ("staged", "published-marker"):
             folder = temp / mode; folder.mkdir()
             run(folder, mode, 3)
+            running = folder / "bug-reports/running"
+            assert len(list(running.glob("*.running"))) == 1, (mode, list(running.iterdir()))
+            assert len(list(running.glob("*.record"))) == (mode == "staged"), (mode, list(running.iterdir()))
             run(folder, "clean")
-            assert len(records(folder)) == 1 and not records(folder, "unclean")
+            assert len(records(folder)) == 1 and not records(folder, "unclean"), (
+                mode, list(running.iterdir()), records(folder), records(folder, "unclean"))
         print("PASS: failed writes retain a marker; durable staged/published crashes never become unclean ends")
 
         folder = temp / "collision"; folder.mkdir()

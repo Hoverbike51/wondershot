@@ -49,7 +49,7 @@ enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
 void logf_at(LogLevel, const char*, ...) {}
 // (texture_frame's: Linux memory pressure is on, and it has just begun; VRAM is near what the driver allows. The cases
 // set them)
-bool linux_pressed = false, linux_entered_pressure = false, pool_pressed = false;
+bool linux_pressed = false, linux_entered_pressure = false, pool_pressure = false;
 // (staging()'s count of every arena it makes, and their time: the log's "staging ... made so far")
 std::atomic<uint64_t> st_arena_makes{0};
 std::atomic<int64_t> st_arena_make_ns{0};
@@ -78,22 +78,25 @@ int run(int argc, char** argv) {
     const std::string test = argv[1];
     const bool off = getenv("RX_VK_STAGING_BURST_S") && atoll(getenv("RX_VK_STAGING_BURST_S")) == 0;
     dev.props.limits.nonCoherentAtomSize = 64;
+    const std::vector<uint64_t> burst(20, kArena - 4 * MB);
     if (test == "consecutive") {
-        // a little staged in each of 20 frames in a row: the frame before's arena is not the GPU's to give yet, so two take
-        // turns. Kept to 64 MB, the idle one of the two went at every second present and was made again a frame later
+        keep = kArena;
+        // The cap is one arena. The prior frame's arena is not reusable yet,
+        // so without burst retention two consecutive submissions churn it.
         for (int i = 0; i < 20; i++) frame({1 * MB});
         if (off) require(makes >= 8, "RX_VK_STAGING_BURST_S=0: an arena made every second frame, as before");
         else require(makes == 2 && destroys == 0, "two arenas made for 20 frames in a row, none given back between");
         require(st_arena_makes.load() == makes, "every arena made is counted, for the log's line");
     } else if (test == "settles") {
+        keep = kArena;
         for (int i = 0; i < 20; i++) frame({1 * MB});
         for (int i = 0; i < 70; i++) frame({});   // (2.3 s with nothing staged)
-        require(arenas.size() == 1 && held() == 64 * MB, "the load over, what is kept between loads is left");
+        require(arenas.size() == 1 && held() == kArena, "the load over, the configured cap is restored");
         for (int i = 0; i < 31; i++) frame({}, 1000);
-        require(arenas.empty() && destroys == makes, "nothing staged for 30 s: none kept");
+        require(held() == kArena && destroys + 1 == makes, "idle cleanup keeps the remaining warm arena");
     } else if (test == "cap") {
-        frame({60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB});   // (60 + 60 MB do not fit one arena: six)
-        require(arenas.size() == 6, "six arenas for six pieces of 60 MB");
+        frame(burst);
+        require(arenas.size() == burst.size(), "one arena per large staging piece");
         frame({});
         if (off) require(held() == 64 * MB, "RX_VK_STAGING_BURST_S=0: 64 MB kept, as before");
         else require(held() == 256 * MB, "at most 256 MB of the arenas just used are kept");
@@ -106,7 +109,7 @@ int run(int argc, char** argv) {
         keep = 256 * MB;   // (a card over 6.5 GB: the rule adds nothing to what it keeps)
         for (int i = 0; i < 20; i++) frame({1 * MB});
         require(makes == 2 && destroys == 0, "256 MB kept between loads: two arenas for 20 frames, as before");
-        frame({60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB});
+        frame(burst);
         frame({});
         require(held() == 256 * MB, "256 MB kept between loads: no more than that after a load");
     } else if (test == "pressure") {
@@ -114,10 +117,10 @@ int run(int argc, char** argv) {
         // once, the ones a load used a moment ago too
         for (int i = 0; i < 20; i++) frame({1 * MB});
         for (int i = 0; i < 70; i++) frame({});
-        require(arenas.size() == 1, "the load over: one arena kept");
+        require(arenas.size() == 2, "two arenas fit the steady-state cap");
         linux_pressed = true;
         for (int i = 0; i < 6; i++) frame({}, 1000);
-        require(arenas.empty(), "under memory pressure, nothing staged for 5 s: none kept");
+        require(arenas.size() == 2, "idle pressure cleanup keeps two warm arenas");
         linux_pressed = false;
         for (int i = 0; i < 20; i++) frame({1 * MB});
         require(arenas.size() == 2, "two arenas taking turns again");
@@ -128,18 +131,20 @@ int run(int argc, char** argv) {
         // VRAM near what the driver allows (over 90% of it, or Linux memory pressure on an integrated GPU): the rule is off,
         // and what stays is what the card keeps between loads, as before the rule. On a card of 6.5 GB or less the arenas are
         // VRAM behind the BAR: the 192 MB more would come off what a load's textures need
-        pool_pressed = true;
-        frame({60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB});
-        require(arenas.size() == 6, "six arenas for six pieces of 60 MB");
+        pool_pressure = true;
+        frame(burst);
+        require(arenas.size() == burst.size(), "one arena per large staging piece");
         frame({});
         require(held() == 64 * MB, "VRAM short: 64 MB kept, not a burst's 256 MB");
+        keep = kArena;
+        const unsigned pressure_start = makes;
         for (int i = 0; i < 20; i++) frame({1 * MB});
-        require(makes >= 14, "VRAM short: an arena made every second frame, as before the rule");
-        pool_pressed = false;   // (room again: the rule is back)
+        require(makes >= pressure_start + 8, "one-arena cap under pressure causes repeated allocation");
+        pool_pressure = false;   // (room again: the rule is back)
         const unsigned before = makes;
         for (int i = 0; i < 20; i++) frame({1 * MB});
         require(makes <= before + 1, "room again: two arenas take turns, none made every second frame");
-        frame({60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB, 60 * MB});
+        frame(burst);
         frame({});
         require(held() == 256 * MB, "room again: at most 256 MB of the arenas just used are kept");
     } else {

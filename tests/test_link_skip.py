@@ -6,7 +6,7 @@ changed library reached through -L/-l, a map deleted, a file written over the ou
 link runs again.
 
 Two halves: a stand-in "linker" (this Python, which lists what it reads as lld's MinGW driver does when verbose) for every
-case, counted; and, given --cxx, real links with that compiler: an archive found through -L/-l replaced with another
+case, counted; and, given --cxx pointing to Clang, real links with its quoted -### trace: an archive found through -L/-l replaced with another
 implementation, and a map deleted.
 
 python -I -B tests/test_link_skip.py [--cxx clang++]
@@ -17,6 +17,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -74,7 +75,7 @@ class LinkSkipTests(unittest.TestCase):
         self.program = d / "ld.lld"   # (the linker program -### names)
         self.program.write_bytes(b"lld 1")
 
-    def link(self, fail=False):
+    def link(self, fail=False, linker_identified=True):
         """(fail: the linker fails, told by a file beside its count: not by its command, which is part of the key)"""
         if fail:
             Path(self.runs + ".fail").write_text("")
@@ -85,7 +86,7 @@ class LinkSkipTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), \
                 mock.patch.dict(os.environ, {"LINK_RUNS": self.runs, "LINK_RUNTIME": str(self.runtime)}), \
                 mock.patch.object(build, "link_trace", lambda cmd: []), \
-                mock.patch.object(build, "link_program", lambda cmd: str(self.program)):
+                mock.patch.object(build, "link_program", lambda cmd: str(self.program) if linker_identified else None):
             self.result = build.run_link(cmd, self.out)
         return self.result.returncode
 
@@ -157,6 +158,13 @@ class LinkSkipTests(unittest.TestCase):
         self.assertEqual(self.count(), 2)
         self.assertFalse(os.path.exists(self.out + ".linkkey"))
 
+    def test_an_unidentified_linker_relinks_without_a_record(self):
+        self.assertEqual((self.link(), self.count()), (0, 1))
+        self.assertTrue(os.path.exists(self.out + ".linkkey"))
+        self.assertEqual((self.link(linker_identified=False), self.count()), (0, 2))
+        self.assertFalse(os.path.exists(self.out + ".linkkey"))
+        self.assertEqual((self.link(linker_identified=False), self.count()), (0, 3))
+
     def test_a_failed_link_forgets_the_key(self):
         self.link()
         self.assertEqual(self.link(fail=True), 0)   # (skipped: the inputs are the last good link's)
@@ -217,6 +225,9 @@ class RealLinkTests(unittest.TestCase):
     def setUp(self):
         if not CXX:
             self.skipTest("no --cxx")
+        cc_version = subprocess.run([CXX, "--version"], check=True, capture_output=True, text=True).stdout
+        if not re.search(r"\bclang version\b", cc_version, re.IGNORECASE):
+            self.skipTest("real link-cache checks need Clang's quoted -### linker command; GCC uses collect2")
         self.temporary = tempfile.TemporaryDirectory(prefix="longshot real link ")
         self.addCleanup(self.temporary.cleanup)
         self.d = Path(self.temporary.name)

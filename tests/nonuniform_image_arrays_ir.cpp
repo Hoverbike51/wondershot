@@ -38,7 +38,10 @@
 // What make_profile and storage_binding_align read of the renderer (vk_internal.h's dev): a GPU with 32 lanes, no float add of
 // its own, NVIDIA's gather, 16-byte storage buffer offsets, f16 shaders; the nonuniform indexing features set per device below
 constexpr uint32_t VK_SHADER_STAGE_ALL = 0x7fffffff;
-constexpr uint32_t VK_DRIVER_ID_AMD_PROPRIETARY = 1;
+constexpr uint32_t VK_DRIVER_ID_AMD_PROPRIETARY = 1, VK_DRIVER_ID_MESA_RADV = 3;
+constexpr uint32_t VK_MAKE_VERSION(uint32_t major, uint32_t minor, uint32_t patch) {
+    return (major << 22) | (minor << 12) | patch;
+}
 using VkBool32 = uint32_t;
 using VkShaderStageFlags = uint32_t;
 constexpr VkBool32 VK_FALSE = 0;
@@ -50,14 +53,14 @@ enum VkShaderFloatControlsIndependence { VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_3
                                          VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL = 1, VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE = 2 };
 struct {
     uint32_t subgroup_max = 32, driver_id = 0;
-    bool float_atomic_add = false;
+    bool float_atomic_add = false, mesh_shader = false;
     struct {
         bool shaderFloat16 = true;
         VkBool32 shaderBufferInt64Atomics = 1;
         bool shaderStorageImageArrayNonUniformIndexing = false, shaderUniformTexelBufferArrayNonUniformIndexing = false,
              shaderStorageTexelBufferArrayNonUniformIndexing = false;
     } vk12;
-    struct { struct { uint64_t minStorageBufferOffsetAlignment = 16; } limits; } props;
+    struct { struct { uint64_t minStorageBufferOffsetAlignment = 16; } limits; uint32_t driverVersion = 0; } props;
     // (device_policy.h's fields make_profile reads: no long warp path, no fragment shuffle fallback, no gather offset)
     struct { bool warp64 = false, frag_shuffle_fallback = false, gather_offset = false; } policy;
     struct {

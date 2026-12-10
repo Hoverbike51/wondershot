@@ -48,7 +48,7 @@ UPSCALERS = ("Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR
 PERCENT = (0, 100, 75, 67, 50, 58, 33, 42, 83, 92)
 MODES = {67: "Quality", 58: "Balanced", 50: "Performance", 33: "Ultra Performance"}
 FRAMEGEN = ("Off", "Auto", "2x", "3x", "4x", "5x", "6x", "7x", "8x")
-HDR = ("Off", "Expanded", "Native (the game's)")
+HDR = ("Off", "On", "On")  # Wonder stores On as 2; the menu also displays legacy nonzero value 1 as On.
 OUTPUTS = ((2048, 1152), (2560, 1440), (3840, 2160), (1920, 1080), (5120, 1440), (5120, 2880))   # (vk_menu.cpp kOutputs)
 HANDHELD = (1536, 864)
 

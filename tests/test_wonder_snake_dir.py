@@ -115,7 +115,7 @@ class SnakeDirTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             src, exe = os.path.join(d, 't.c'), os.path.join(d, 't.exe')
             Path(src).write_text(HARNESS.replace('HOLD', getattr(P, 'WONDER_SNAKE_DIR_HOLD', '')), encoding='utf-8')
-            subprocess.run([cc, '-std=gnu11', '-O1', '-Wno-unused-label', src, '-o', exe, '-lm'], check=True)
+            subprocess.run([cc, '-std=gnu11', '-O1', '-Wno-unused-label', src, '-o', exe] + ([] if os.name == 'nt' else ['-lm']), check=True)
             r = subprocess.run([exe], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('PASS', r.stdout)

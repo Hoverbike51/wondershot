@@ -26,7 +26,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import block  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-TABS = ["TAB_GRAPHICS", "TAB_AUDIO", "TAB_GAMEPLAY", "TAB_CONTROLS", "TAB_NFC", "TAB_MODS", "TAB_DEBUG", "TAB_MOTION", "TAB_FPS_DEV", "TAB_PAGE"]
 
 # (an item of a page as built: heading, its key (a section's id), label, shown (a module's row with a shown() of its own, which
 # can hide it), and value: the core row's value expression in vk_menu.cpp ("&opts.x", "nullptr"), "" for a module's)
@@ -55,7 +54,8 @@ def menu_sources(root=None):
 
 
 TAB_OF_PAGE = {"graphics": "TAB_GRAPHICS", "audio": "TAB_AUDIO", "gameplay": "TAB_GAMEPLAY", "controls": "TAB_CONTROLS",
-               "nfc": "TAB_NFC", "mods": "TAB_MODS", "debug": "TAB_DEBUG", "motion": "TAB_MOTION", "fps_details": "TAB_FPS_DEV",
+               "nfc": "TAB_NFC", "mods": "TAB_MODS", "debug": "TAB_DEBUG", "online": "TAB_ONLINE", "cheats": "TAB_CHEATS",
+               "motion": "TAB_MOTION", "fps_details": "TAB_FPS_DEV",
                "controls_page": "TAB_PAGE"}
 
 
@@ -180,12 +180,23 @@ def core_rows(menu):
     return [(tab, name, value, name in headings and value == "nullptr") for tab, name, value in rows]
 
 
+def tab_spec(menu):
+    """Derive the strip and page order from MenuTab and its page IDs, including Wonder's own tabs."""
+    names = re.findall(r"^\s*(TAB_\w+)\s*(?:=|,|$)", block(menu, "enum MenuTab {"), re.M)
+    count = names.index("TAB_COUNT")
+    names.remove("TAB_COUNT")
+    ids = re.findall(r'"([a-z_]+)"', block(menu, "const char* const kTabIds[TAB_PAGE + 1] = {"))
+    if len(ids) != len(names):
+        raise SystemExit("vk_menu.cpp: MenuTab and kTabIds disagree")
+    return names, ids, count
+
+
 def core_module(menu):
     """The core module as vk_menu.cpp registers it (MENU_MODULE(core)), from its text: C++, and the value of each row by its
     key ({key: value expression})"""
-    tab_ids = re.findall(r'"([a-z_]+)"', block(menu, "const char* const kTabIds[TAB_PAGE + 1] = {"))
+    tabs, tab_ids, tab_count = tab_spec(menu)
     sections = dict(re.findall(r'\{"([^"]+)", "([a-z_]+)"\}', block(menu, "const char* const kCoreSections[][2] = {")))
-    if len(tab_ids) != len(TABS) or not sections:
+    if not sections:
         raise SystemExit("vk_menu.cpp: kTabIds or kCoreSections not as menu_model_fixture.py reads them")
     fn = block(menu, "const char* ini_key(const Row& r) {")
     # (its table of labels and keys, while one was left: every saved row is a module's now, #1633)
@@ -194,9 +205,9 @@ def core_module(menu):
     rows = core_rows(menu)
     values = {}
     out = ["[[maybe_unused]] static int core_value[%d];   // (the core's value rows: none left, #1633)" % max(1, len(rows)), "MENU_MODULE(core) {"]
-    for t, tab in enumerate(TABS):
+    for t, tab in enumerate(tabs):
         label = tab_ids[t]
-        out.append('    { auto b = %s;' % ('menu::tab("%s", "%s", menu::order(%d))' % (label, label, (t + 1) * 100) if t < 6 else
+        out.append('    { auto b = %s;' % ('menu::tab("%s", "%s", menu::order(%d))' % (label, label, (t + 1) * 100) if t < tab_count else
                                            'menu::page("%s", "%s")' % (label, label)))
         for i, (row_tab, name, value, heading) in enumerate(rows):
             if row_tab != tab:
@@ -250,6 +261,12 @@ def renderer_stand_ins(root=None):
         out.append("%s %s(%s) { return %s; }" % (ret.strip(), name, unnamed, value) if value else
                    "%s %s(%s) {}" % (ret.strip(), name, unnamed))
     out.append("}")
+    if not re.search(r"\bbool game_lang_installed\(", section):
+        out.insert(-1, "namespace i18n { bool game_lang_installed(int) { return true; } }")
+    if not re.search(r"\bconst char\* hdr_sdr_hint\(", section):
+        out.insert(-1, "const char* hdr_sdr_hint(int, int) { return nullptr; }")
+    if not re.search(r"\bbool menu_hdr_on\(", section):
+        out.insert(-1, "bool menu_hdr_on() { return opts.hdr != 0; }")
     return "\n" + "\n".join(out) + "\n"
 
 
@@ -257,7 +274,10 @@ def compile_menu(cxx, main_cpp, tmp, root=None):
     """The model, every module and main_cpp (which includes "menu_module.h" and has // CORE where the core module goes)
     compiled in tmp: the executable's path"""
     vk = _vk(root)
-    core, _ = core_module((vk / "vk_menu.cpp").read_text(encoding="utf-8"))
+    menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
+    core, _ = core_module(menu)
+    _, page_ids, _ = tab_spec(menu)
+    main_cpp = main_cpp.replace("/* PAGE_IDS */", ", ".join(f'"{page}"' for page in page_ids))
     (Path(tmp) / "menu_module.h").write_text(module_header(root), encoding="utf-8")
     (Path(tmp) / "main.cpp").write_text(main_cpp.replace("// CORE", core) + renderer_stand_ins(root), encoding="utf-8")
     exe = Path(tmp) / "menu"
@@ -278,8 +298,7 @@ int main() {
     mkwvk::menu::set_log([](const char*) {});
     mkwvk::menu::build();
     for (const auto& d : mkwvk::menu::diagnostics()) printf("D\t%s\n", d.c_str());
-    for (const char* page : {"graphics", "audio", "gameplay", "controls", "nfc", "mods", "debug", "motion", "fps_details",
-                             "controls_page"})
+    for (const char* page : {/* PAGE_IDS */})
         for (const auto& it : mkwvk::menu::layout(page))
             printf("I\t%s\t%d\t%s\t%s\t%d\n", page, it.heading ? 1 : 0, it.key ? it.key : "", it.label ? it.label : "",
                    it.setting && it.setting->shown ? 1 : 0);

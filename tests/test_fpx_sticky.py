@@ -118,6 +118,14 @@ def run(cmd, timeout=600):
                           timeout=timeout, **kw)
 
 
+def a64emit_link_flags(cxx):
+    """Build the fixture DLL without requiring a compiler's runtime DLLs on the test machine."""
+    if os.name != "nt":
+        return ["-fPIC"]
+    machine = subprocess.check_output([cxx, "-dumpmachine"], text=True).lower()
+    return ["-static"] if "mingw" in machine or "windows-gnu" in machine else []
+
+
 def build(cmd, what):
     r = run(cmd)
     if r.returncode:
@@ -158,7 +166,7 @@ def generate(cxx, tmp, flags):
     """a64_fpx.h, a64_suyu.h, a64_suyu.c and fpx_lifted.h, by the generators the lift runs (a64emit built into tmp)"""
     dll = os.path.join(tmp, "a64emit.dll" if os.name == "nt" else "liba64emit.so")
     build([cxx, "-std=c++20", "-O0", "-shared", "-Wno-everything", "-o", dll, os.path.join(KIT, "lift", "a64emit.cpp")]
-          + flags + ([] if os.name == "nt" else ["-fPIC"]), "a64emit")
+          + flags + a64emit_link_flags(cxx), "a64emit")
     import build_emit
     build_emit.build = lambda force=False: dll   # (not a64emit.dll beside the source)
     import a64_lift

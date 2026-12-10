@@ -97,10 +97,10 @@ static void status(const wchar_t *fmt, ...) {
 }
 
 static void fail(const wchar_t *fmt, ...) {
-    wchar_t msg[1024];
+    wchar_t msg[1024] = L"";
     va_list ap;
     va_start(ap, fmt);
-    vswprintf(msg, 1024, fmt, ap);
+    _vsnwprintf_s(msg, 1024, _TRUNCATE, fmt, ap);
     va_end(ap);
     if (g_headless) say_error(msg), ExitProcess(1);
     MessageBoxW(g_win, msg, L"Longshot Builder setup", MB_OK | MB_ICONERROR);
@@ -112,7 +112,7 @@ static void fail(const wchar_t *fmt, ...) {
 static int home_path(wchar_t *out, const wchar_t *format, ...) {
     va_list args;
     va_start(args, format);
-    const int n = vswprintf(out, MAX_PATH, format, args);
+    const int n = _vsnwprintf_s(out, MAX_PATH, _TRUNCATE, format, args);
     va_end(args);
     if (g_home.portable && (n < 0 || n >= MAX_PATH))
         fail(L"A path in this portable installation is too long for the Windows setup. Use a shorter Builder home.");

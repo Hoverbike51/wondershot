@@ -104,8 +104,8 @@
 #include "compute_gate.h"
 #include "compute_pin.h"
 #include "mesh_conv.h"   // (RX_VK_MESH_CONV: the indirect mesh draws' ring slots and the batch at the game's barriers)
-#include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 #include "wonder_plan.h"   // (private live-size spike: the menu plan)
+#include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
 static bool route_scene_format(VkFormat f);   // (the FPS counter footer's, below upscale_stub)

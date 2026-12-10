@@ -77,6 +77,9 @@ static LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG c) { LONG 
 static void Sleep(int ms) { (void)ms; }
 static void hos_log(const char *f, ...) { (void)f; }
 static const char *hos_options_file(void) { return ""; }   /* (no options file: the defaults; host/options_path.c) */
+void hos_sdl_player_pad(int player, const char *name) { (void)player; (void)name; }
+int hos_sdl_player_wanted(int player, char *out, size_t cap) { (void)player; (void)out; (void)cap; return 0; }
+int hos_sdl_pad_info(int i, char *name, size_t cap, int *player) { (void)i; (void)name; (void)cap; (void)player; return 0; }
 /* TABLE */
 """
 
@@ -87,6 +90,8 @@ extern "C" int hos_binding(int set, int button, int slot);
 extern "C" void hos_bind(int set, int button, int slot, int code);
 struct Host { int (*binding)(int, int, int); void (*bind)(int, int, int, int); } host_value{hos_binding, hos_bind}, *host = &host_value;
 bool can_bind() { return true; }
+int pad_set() { return HOS_BIND_PAD; }
+bool ctl_keyboard() { return true; }
 struct { int pad_layout = 0; int prompts = 0; } opts;
 /* OWN */
 /* APPLY */

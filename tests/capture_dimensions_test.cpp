@@ -11,7 +11,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
 #endif
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,7 +27,15 @@ struct { VkExtent2D swap_extent{1720,720}; VkPhysicalDeviceProperties props{}; V
 static unsigned calls=0, capture_entries=0, presented=0, errors=0;
 static uintptr_t serial=0;
 static uint64_t expected_bytes=0;
-void logf(const char*, ...) { errors++; }
+bool diagnose_png = false;
+void logf(const char* fmt, ...) {
+    errors++;
+    if (diagnose_png) {
+        va_list args; va_start(args, fmt);
+        std::vfprintf(stderr, fmt, args); std::fputc('\n', stderr);
+        va_end(args);
+    }
+}
 void require(bool ok,const char* why) { if(!ok) { std::fprintf(stderr,"FAIL: %s\n",why); std::exit(1); } }
 bool create_image(const VkImageCreateInfo& ci,VkImage& image,VmaAllocation& allocation) {
     calls++;
@@ -62,7 +74,9 @@ int main(int argc,char**argv) {
     if(std::strcmp(argv[1],"png")==0) {
         std::vector<uint8_t> rgba(257*251*4,19);
         for(size_t i=0;i<257*251;i++) { rgba[i*4]=17; rgba[i*4+1]=73; rgba[i*4+2]=211; }
-        write_png(argv[2],rgba.data(),257,251); return 0;
+        diagnose_png = true;
+        require(write_png(argv[2], rgba.data(), 257, 251), "production PNG writer failed");
+        return 0;
     }
     dev.props.limits.maxImageDimension2D=(uint32_t)std::strtoull(argv[1],nullptr,10);
     dev.swap_extent.width=std::min(1720u,dev.props.limits.maxImageDimension2D);

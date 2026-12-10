@@ -18,7 +18,7 @@ VkDevice device;
 VkPhysicalDevice physical;
 VkPhysicalDeviceMemoryProperties memory_props;
 struct { VkExtent2D swap_extent; bool hdr = false; std::vector<VkImageView> swap_views = std::vector<VkImageView>(1); } dev;
-std::atomic<bool> present_native_pq{false};
+std::atomic<bool> present_native_pq{false}, present_wonder_hdr{false};
 float display_aspect;
 float get_aspect() { return display_aspect; }
 struct Host { float (*aspect_ratio)(); } host_object{get_aspect};
@@ -27,7 +27,7 @@ VkImage framegen_scale(VkCommandBuffer,VkImageView,VkImage,uint32_t,uint32_t,con
     return VK_NULL_HANDLE; // This GPU fixture exercises direct blits; filtered routing is covered by L1.
 }
 // (SDR only here: the HDR pass and Native's routing are covered by test_present_aspect.py)
-VkImage framegen_hdr(VkCommandBuffer,VkImageView,uint32_t,uint32_t,const int*,uint32_t,uint32_t,bool,int) { return VK_NULL_HANDLE; }
+VkImage framegen_hdr(VkCommandBuffer,VkImageView,uint32_t,uint32_t,const int*,uint32_t,uint32_t,int,int) { return VK_NULL_HANDLE; }
 VkImageView framegen_scaled_view() { return VK_NULL_HANDLE; }
 // (Colour vision correction Off: the uncorrected blits; the corrected route is covered by test_present_geometry_trace.py)
 namespace colour_vision { constexpr bool enabled(int mode) { return mode >= 1 && mode <= 3; } }

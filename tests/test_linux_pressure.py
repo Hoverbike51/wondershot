@@ -7,7 +7,7 @@ nearly full and earlyoom killed the process. Checked here without a GPU or game:
 - linux_pressure.h parses /proc/meminfo's MemAvailable, SwapFree, SwapTotal and MemTotal and computes the shortfall below
   RX_VK_AVAIL_RESERVE_MB (1536 MB) and RX_VK_COMMIT_RESERVE_MB (2560 MB);
 - texture_frame() samples /proc/meminfo every 30 frames, cuts the texture budget on integrated GPUs with PressureHold, drains
-  the target pool (pool_pressed), wakes VRAM compaction at its pressed thresholds (compact.pressed), frees idle staging arenas
+  the target pool (pool_pressure), wakes VRAM compaction at its pressed thresholds (compact.pressed), frees idle staging arenas
   on entry and after 5 s idle, and checks malloc_trim every 600 frames;
 - imports_give_back() acts once per sample, trims spare capture buffers to 32 MB and unpins idle unmirrored guest-pool imports
   for the shortfall less dead_import_bytes and evicted_import_bytes;
@@ -61,9 +61,9 @@ def check_source():
           "const bool igpu = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;",
           "budget = std::min(budget, held);",
           "rule_budget = std::min(rule_budget, held);",
-          "pool_pressed = true;",
+          "pool_pressure = 2;",
           "compact.pressed = true;",
-          "stale || linux_entered_pressure",
+          "(stale && kept + it->size > kArena * 2) || linux_entered_pressure",
           "const bool log_malloc = frame_no % 1800 == 0;",
           "const bool check_malloc = log_malloc || (linux_pressed && frame_no % 600 == 0);",
           "textures' budget is not cut on a discrete GPU",
@@ -80,7 +80,7 @@ def check_source():
           "episode_deepest = std::max(episode_deepest, over);",
           "linux_want = linux_pressure::episode_want(linux_pressure::import_want(over, dead_import_bytes + evicted_import_bytes),",
           "episode_deepest = episode_given = 0;",
-          "const uint64_t want_bytes = std::max(want, linux_want);",
+          "uint64_t want_bytes = std::max(want, linux_want);",
           "if (for_linux) episode_given += freed - std::min(freed, want);",
           "vk: memory pressure on Linux: %d idle imports given back",
           "evicted_import_bytes -= std::min(evicted_import_bytes, p.hi - p.lo);",

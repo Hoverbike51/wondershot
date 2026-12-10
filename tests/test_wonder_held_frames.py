@@ -84,7 +84,10 @@ class HeldFramesTests(unittest.TestCase):
             source = Path(tmp) / 'test.c'
             binary = Path(tmp) / 'test.exe'
             source.write_text(FIXTURE + P.WONDER_HELD_WRAPPER + MAIN, encoding='utf-8')
-            build = subprocess.run([CC, '-std=c11', '-O2', str(source), '-o', str(binary)], capture_output=True, text=True)
+            cmd = [CC, '-std=c11', '-O2', str(source), '-o', str(binary)]
+            if os.name != 'nt':
+                cmd.append('-lm')
+            build = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

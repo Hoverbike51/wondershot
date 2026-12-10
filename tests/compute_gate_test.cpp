@@ -5,6 +5,7 @@
 #include "../gpu/vk/compute_gate.h"
 
 #include <atomic>
+#include <barrier>
 #include <cstdio>
 #include <thread>
 #include <vector>
@@ -125,14 +126,16 @@ int most_running(unsigned limit, bool by_memory, uint64_t budget_mb, uint64_t we
     gate.set(limit, by_memory, budget_mb);
     std::atomic<int> running{0}, most{0}, turns{0};
     std::vector<std::thread> pool;
+    std::barrier start(static_cast<std::ptrdiff_t>(threads));
     for (unsigned t = 0; t < threads; t++)
         pool.emplace_back([&] {
+            start.arrive_and_wait();
             for (int i = 0; i < each; i++) {
                 if (!gate.enter(weight_mb, [&] { return avail_mb; }, [] { return false; })) continue;
                 const int now = ++running;
                 int seen = most.load();
                 while (now > seen && !most.compare_exchange_weak(seen, now)) {}
-                std::this_thread::sleep_for(std::chrono::microseconds(300));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 --running;
                 turns++;
                 gate.leave(weight_mb);

@@ -26,6 +26,7 @@ import tempfile
 RUN_ALL_ARGS = ["--cc", "gcc", "--cxx", "{cxx}"]
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 KIT = os.path.join(ROOT, "third_party", "a64-kit")
 sys.path.insert(0, os.path.join(KIT, "lift"))
 sys.path.insert(0, os.path.join(KIT, "tools"))
@@ -92,10 +93,11 @@ def find(given, env, names):
 
 
 def translate(cxx, tmp):
+    from test_fpx_sticky import a64emit_link_flags
     """Each form's C, by suyu's translator built into tmp, with nx2/insn.py's wrappers as the lift installs them"""
     dll = os.path.join(tmp, "a64emit.dll" if os.name == "nt" else "liba64emit.so")
     r = subprocess.run([cxx, "-std=c++20", "-O0", "-shared", "-Wno-everything", "-o", dll,
-                        os.path.join(KIT, "lift", "a64emit.cpp")] + ([] if os.name == "nt" else ["-fPIC"]),
+                        os.path.join(KIT, "lift", "a64emit.cpp")] + a64emit_link_flags(cxx),
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     if r.returncode:
         print(r.stdout)

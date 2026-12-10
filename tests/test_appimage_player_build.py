@@ -154,7 +154,7 @@ class TheChecksAreWired(unittest.TestCase):
         self.assertRegex(script, r'\ncp -a nx2 host scripts LICENSE README.md assets tools.lock "\$T/"\n')
         build = (ROOT / "nx2/build.py").read_text(encoding="utf-8")
         self.assertNotIn("prebuilt_renderer", build)
-        self.assertIn("build_vk = a.standalone and vk_headers and spirv_headers and vma_headers", build)
+        self.assertIn("build_vk = a.standalone and not game_only and vk_headers and spirv_headers and vma_headers", build)
 
     def test_the_test_sets_what_apprun_sets(self):
         # (AppRun's own variables, and the build tools' that linux_tools.py prints for it)

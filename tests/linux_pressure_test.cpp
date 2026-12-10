@@ -2,6 +2,8 @@
 // Game-free tests for gpu/vk/linux_pressure.h and the post-precompile shader-module release / reload in
 // gpu/vk/vk_progcache.cpp (compiled and run by tests/test_linux_pressure.py).
 #include "../gpu/vk/linux_pressure.h"
+#include "../gpu/vk/fallback_lanes.h"
+#include "../gpu/vk/spirv_pack.h"
 
 #include <atomic>
 #include <chrono>
@@ -113,6 +115,11 @@ FILE* disk_idx = nullptr;
 bool disk_listing = true;
 bool disk_on = true;
 bool disk_zstd = false;
+// This fixture tests record reads without opening the optional shader store.
+spirv_pack::Store store;
+bool store_on = false;
+constexpr uint64_t kStoreWords = 1ull << 63;
+constexpr int64_t kInStore = 1ll << 62;
 std::atomic<int64_t> st_cache_hits{0};
 constexpr uint32_t kCompressedKind = 16;
 constexpr size_t kZstdHead = 20;

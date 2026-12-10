@@ -451,7 +451,8 @@ def check_sources(s):
 
     # (said where the settings and the switches are)
     settings, docs = s["settings"], s["docs"]
-    table = [line for line in settings.splitlines() if line.startswith("| | Developer: Threaded rendering | Auto, On, Off")]
+    table = [line for line in settings.splitlines()
+             if re.match(r"^\|\s*\| Threaded rendering \| Auto, On, Off", line)]
     start = settings.find("- **Threaded rendering:**")
     para = settings[start:start + 900].replace("\n  ", " ") if start >= 0 else ""
     if len(table) != 1 or not para:

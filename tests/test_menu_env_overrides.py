@@ -71,6 +71,11 @@ bool screen_size(uint32_t*, uint32_t*) { return false; }
 bool host_screen_size(uint32_t*, uint32_t*) { return false; }
 std::string monitor_shape() { return {}; }
 int ultrawide_read = 1, aspect_started = -1;
+// Only ordinary numeric aspect values and non-Yoshi rows are in these cases.
+int aspect_window_value() { return -1; }
+bool yoshi_key(const char*) { return false; }
+bool yoshi_transient(const int*) { return false; }
+void yoshi_save(FILE*) {}
 bool aspect_follows_host(int) { return false; }
 #ifdef _WIN32
 static int setenv(const char* name, const char* value, int) { return _putenv_s(name, value); }
@@ -100,22 +105,21 @@ int output_pick;
 std::string output_want, output_saved_name;   // Playback state used by the real save(); device tests cover selection.
 int monitor_pick;
 std::string monitor_want, monitor_saved_name; // Monitor selection is saved by identity, not the transient row index.
-uint64_t auto_for = 0, auto_tuned = 0;   // (the Quality preset Auto (this PC)'s fingerprints, which save() writes)
 #include "gpu_choice.h"   // (the GPU device row saved as the card itself, which save() writes)
 namespace gpu_choice = mkwvk::gpu_choice;
 std::vector<gpu_choice::Card> gpu_device_cards;
 std::string gpu_saved_card;
 bool gpu_card_missing = false;
-struct { int steps = 0; bool went_down = false; } auto_tuning;   // (and its tuning's steps)
-constexpr int HOS_KEY_N = 1, HOS_SW_N = 1, HOS_BIND_PAD = 0, HOS_BIND_KEY = 1, HOS_BIND_SPRINT_AUTO = 2;
+constexpr int HOS_KEY_N = 1, HOS_SW_N = 1, HOS_BIND_PAD = 0, HOS_BIND_KEY = 1, HOS_BIND_SPRINT_AUTO = 2, HOS_BIND_PAD_P2 = 8;
 constexpr int HOS_KEY_OC_NOTE_L = 1, HOS_KEY_OC_NOTE_X = 1, HOS_KEY_TOGGLE_HUD = 1, HOS_KEY_SPRINT = 1;   /* outside the stub's one row */
 const char* const bind_names[1] = {"a"};
-struct Host { int (*binding)(int, int, int); } host_value{nullptr}, *host = &host_value;
+struct Host { int (*binding)(int, int, int); int (*pad_wanted)(int, char*, size_t) = nullptr; } host_value{nullptr}, *host = &host_value;
 bool can_bind() { return host->binding != nullptr; }
 bool toggle_on(int b) { return ((opts.hold_toggle >> b) & 1) != 0; }   // (the Controls page's Toggle column, as vk_menu.cpp's)
 void logf(const char*, ...) {}   // (save()'s line when the file cannot be written)
 /* INI_KEY */
 /* SAVE */
+int hdr_at_start = 0;
 void env_part() {
 /* ENV */
 }
@@ -187,7 +191,7 @@ int main(int argc, char** argv) {
     save();
     CHECK(has("game_speed=1\n"));
     host->binding = [](int set, int, int slot) {
-        return set == HOS_BIND_PAD ? (slot ? 17 : 1) : (slot ? 0 : 69);
+        return set == HOS_BIND_KEY ? (slot ? 0 : 69) : (slot ? 17 : 1);
     };
     save();
     CHECK(has("pad_a=1,17\n") && has("key_a=69,0\n") && has("toggle_a=0\n"));

@@ -39,7 +39,8 @@ using VkFormat=int;
 constexpr int VK_FORMAT_B10G11R11_UFLOAT_PACK32=122,VK_FORMAT_R16G16B16A16_SFLOAT=97;
 struct {bool hdr=false;} dev;
 struct {int hdr=0,hdr_tonemap=0,framegen=0;} opts;
-int mode=ur::GAME,fg=0;
+int mode=ur::GAME,fg=0,running_hdr=0;
+int menu_hdr_running(){return running_hdr;} // The latched mode at startup; varied independently below.
 int temporal_mode(){return mode;}
 bool temporal_off(){return mode==ur::OFF;}
 int env_switch(const char* name){const char* s=std::getenv(name);return s && *s?std::atoi(s):-1;}
@@ -52,8 +53,8 @@ namespace independent {
 }
 int main(int argc,char**){
  const bool enabled=argc>1;
- for(int display:{0,1})for(int hdr:{0,1,2})for(int tone:{0,1}){
-  dev.hdr=display;opts.hdr=hdr;opts.hdr_tonemap=tone;
+ for(int display:{0,1})for(int hdr:{0,1,2})for(int tone:{0,1})for(int saved:{0,2}){
+  dev.hdr=display;running_hdr=hdr;opts.hdr=saved;opts.hdr_tonemap=tone;
   const bool psycho=display && hdr==2 && tone==1;
   assert(chain_hdr()==(enabled && psycho));
   for(mode=0;mode<ur::kUpscalers;++mode)for(int in:{0,44,97,122})for(int out:{0,44,97,122}){

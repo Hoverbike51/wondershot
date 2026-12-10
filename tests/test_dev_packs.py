@@ -114,7 +114,7 @@ def test_clone(d):
 def test_stamp_matches_build(d):
     """A runtime prepares again when its build's shader stamp moved: the files nx2/translator_files.py names (the same module
     nx2/build.py makes LONGSHOT_SHADER_STAMP with), read from the checkout packed, or that module itself; a checkout from before
-    it by the files that one stamped"""
+    it invalidates conservatively"""
     src = (ROOT / "nx2" / "build.py").read_text(encoding="utf-8")
     check("nx2/build.py makes LONGSHOT_SHADER_STAMP with translator_files.stamp",
           'shader_stamp = "-DLONGSHOT_SHADER_STAMP=0x%sull" % translator_files.stamp(vk)' in src)
@@ -132,8 +132,8 @@ def test_stamp_matches_build(d):
         check("%s %s the runtime prepare again" % (path, "makes" if prepares else "does not make"),
               packs.translator_changed(str(tree), [path]) == prepares)
     check("nothing changed: no prepare", not packs.translator_changed(str(tree), []))
-    check("a checkout without nx2/translator_files.py prepares by the files it stamped (vk_api.h among them)",
-          packs.translator_changed(str(old), ["gpu/vk/vk_api.h"]) and not packs.translator_changed(str(old), ["gpu/vk/vk_draw.cpp"]))
+    check("a checkout without nx2/translator_files.py prepares conservatively",
+          packs.translator_changed(str(old), ["gpu/vk/vk_api.h"]) and packs.translator_changed(str(old), ["gpu/vk/vk_draw.cpp"]))
 
 
 def test_cache_format(d):
@@ -216,7 +216,8 @@ def test_inputs_beside_the_objects():
         check("%s found among the build's scripts (%s)" % (f, sorted(build)), f in build)
     check("the lift's own scripts are not the build's", "nx2/lift.py" not in build)
     lic = lambda *p: packs.link_inputs_changed(list(p), lift, build)
-    check("a game patch shows in the objects", not lic("nx2/oot_patches.py", "host/hos_thread.c"))
+    check("a host source change shows in the objects", not lic("host/hos_thread.c"))
+    check("oot_patches.py is also a build dependency in Wondershot", lic("nx2/oot_patches.py"))
     check("toolchain.py's link options, though the lift reads it too: both modules", lic("third_party/a64-kit/tools/toolchain.py"))
     check("make_game.py's own helpers show in the game folder", not lic("nx2/pipeline_states.py"))
     check("make_game.py sets build.py's environment (the hot order): both modules", lic("nx2/make_game.py"))

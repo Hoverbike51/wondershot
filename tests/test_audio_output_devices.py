@@ -190,7 +190,7 @@ def main():
         header = ROOT / 'host'
         src, exe = work/'parser.c', work/'parser.exe'
         src.write_text(PARSER, encoding='utf-8')
-        run([args.cc,'-std=c11','-Wall','-Wextra','-Werror','-I',ROOT,'-I',header,src,'-o',exe]);run([exe])
+        run([args.cc,'-std=c11','-D_CRT_SECURE_NO_WARNINGS','-Wall','-Wextra','-Werror','-I',ROOT,'-I',header,src,'-o',exe]);run([exe])
         # (the playback row's code: the Audio module's, gpu/vk/menu/audio.cpp, #1633)
         module = (ROOT / 'gpu/vk/menu/audio.cpp').read_text(encoding='utf-8')
         pick = re.search(r'^int output_pick = 0;.*\n', module, re.M)
@@ -202,7 +202,7 @@ def main():
         run([args.cxx,'-std=c++17','-Wall','-Wextra','-Werror','-I',header,src,'-o',exe]);run([exe])
         if os.name=='nt':
             exe=work/'metadata.exe'
-            run([args.cc,'-std=c11','-Wall','-Wextra','-Werror',ROOT/'tests/audio_output_devices_test.c','-lole32','-o',exe]);run([exe])
+            run([args.cc,'-std=c11','-D_CRT_SECURE_NO_WARNINGS','-Wall','-Wextra','-Werror',ROOT/'tests/audio_output_devices_test.c','-lole32','-o',exe]);run([exe])
     print('PASS: playback settings parser, menu selection and applicable metadata fixtures')
 
 if __name__=='__main__':

@@ -282,7 +282,7 @@ def main():
             if '    {"%s", ' % text not in body:
                 fail("%s: %r is not translated" % (table, text))
 
-    loop = found(r"\n +for \(Row& r : rows\) \{\n +if \(!r\.value \|\| r\.value == &opts\.game_lang \|\| strcmp\(line, "
+    loop = found(r"\n +for \(Row& r : rows\) \{\n +if \(!r\.value \|\| r\.value == &opts\.game_lang \|\| (?:yoshi_transient\(r\.value\) \|\| )?strcmp\(line, "
                  r"ini_key\(r\)\)\) continue;.*?\n +\}\n", menu, "the options file's loading loop over the rows is not where it was")
     parts = {
         "/* OPTIONS */": found(r"struct Options \{.*?\n\};", header, "no struct Options"),
@@ -310,7 +310,7 @@ def main():
     aspect = (ROOT / "host/hos_wide_size.h").read_text(encoding="utf-8")
     window_aspect = found(r"enum \{ HOS_WONDER_WINDOW_ASPECT = \d+ \};", aspect, "missing saved Window aspect")
     # This fixture models the frame-generation row, not the host display choices.
-    src_text = window_aspect + "\nstatic int aspect_window_value() { return -1; }\n" + FIXTURE
+    src_text = window_aspect + "\nstatic int aspect_window_value() { return -1; }\nstatic bool yoshi_transient(const int*) { return false; }\n" + FIXTURE
     for key, value in parts.items():
         src_text = src_text.replace(key, value)
     # (the switches fg_possible and fg_asked read are the run's: none from the shell this runs in)

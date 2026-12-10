@@ -79,6 +79,10 @@ static void ReleaseSRWLockShared(SRWLOCK *p) { (void)p; }
 #define VK_DOWN 0x28
 #define MAX_PATH 260
 #define NULL_MODULE 0
+/* No physical pads are enumerated in this binding fixture. */
+void hos_sdl_player_pad(int player, const char *name) { (void)player; (void)name; }
+int hos_sdl_player_wanted(int player, char *out, size_t cap) { (void)player; (void)out; (void)cap; return 0; }
+int hos_sdl_pad_info(int i, char *name, size_t cap, int *player) { (void)i; (void)name; (void)cap; (void)player; return 0; }
 static LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG o = *p; *p = v; return o; }
 static LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG c) { LONG o = *p; if (o == c) *p = v; return o; }
 static void Sleep(int ms) { (void)ms; }

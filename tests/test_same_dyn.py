@@ -41,7 +41,7 @@ def main():
     # (the program in the key is what its write masks are made from: a draw of another program with the same masks is the same
     # state. The word is dyn_pack's argument, which dynamic_state gives it from the draw's program)
     if ("std::memcpy(raw + atb, &wm_sig, 8);" not in pack or
-            "dyn_pack(s, at, topo, mesh, program_wm_sig(p), df, du, db)" not in body):
+            "dyn_pack(s, at, topo, mesh, program_wm_sig(p), ui_key, ui_left, ui_top," not in body):
         raise SystemExit("dynamic state is remembered by program, not by what the program makes of the write masks")
     if body.index("dyn_same(") > body.index("std::memset(&d, 0"):
         raise SystemExit("dynamic state is built before checking the draw before it")

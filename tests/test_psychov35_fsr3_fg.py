@@ -49,8 +49,8 @@ def main():
         color += '\n'+block(fi, 'void colour_constants(')
         start = fi.index('    const float max_luminance = in.native_pq')
         end = fi.index('    const int32_t rw =', start)
-        color += '\nstruct {bool first_frame=true,native_pq=false;float max_luminance=1;uint64_t sequence=0;} g;\n'
-        color += 'struct Input {bool reset=false,native_pq=false;float max_luminance=1;uint64_t sequence=1;};\n'
+        color += '\nstruct {bool first_frame=true,native_pq=false,hudless=false;float max_luminance=1;uint64_t sequence=0;} g;\n'
+        color += 'struct Input {bool reset=false,native_pq=false;float max_luminance=1;uint64_t sequence=1,present=0;};\n'
         color += 'bool reset_for(const Input& in){'+fi[start:end]+'return reset;}\n'
         begin = fi.index('    if (in.native_pq &&')
         finish = fi.index('    if (!prepare(', begin)
@@ -77,6 +77,11 @@ void color_cases(){
  ++in.sequence;assert(!reset_for(in));++in.sequence;in.max_luminance=4000;assert(reset_for(in));
  ++in.sequence;assert(!reset_for(in));++in.sequence;in.native_pq=false;assert(reset_for(in));
  ++in.sequence;in.max_luminance=7000;assert(!reset_for(in)); // SDR ignores HDR peak.
+ // Switching to a HUD-less source also invalidates history, but staying
+ // on the same source and encoding does not.
+ ++in.sequence;in.present=1;assert(reset_for(in));
+ ++in.sequence;assert(!reset_for(in));
+ ++in.sequence;in.present=0;assert(reset_for(in));
  in.sequence+=2;assert(reset_for(in));++in.sequence;in.reset=true;assert(reset_for(in));
 }
 '''
@@ -94,6 +99,7 @@ void color_cases(){
 #include "gpu/vk/upscaler_rows.h"
 namespace upscaler_rows = mkwvk::upscaler_rows;
 using VkFormat=int;
+constexpr uint64_t VK_NULL_HANDLE=0;
 constexpr int VK_FORMAT_B10G11R11_UFLOAT_PACK32=122,VK_FORMAT_R16G16B16A16_SFLOAT=97;
 struct Texture{int format=122;};
 bool tone=false,enabled=false;unsigned fg=0;uint64_t frame=10;

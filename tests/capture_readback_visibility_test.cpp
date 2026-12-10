@@ -77,7 +77,8 @@ void record_captures() {
     l.buf = reinterpret_cast<VkBuffer>(&binary);
     { /* LOG_COPY */ }
 }
-void write_png(const char*, const uint8_t* bytes, uint32_t w, uint32_t h) {
+void write_png(const char* path, const uint8_t* bytes, uint32_t w, uint32_t h) {
+    require(std::strcmp(path, "private-test/vk_000001_made1.png") == 0, "indexed generated screenshot filename changed");
     require(w == kShotW && h == kShotH, "PNG dimensions changed");
     require(std::equal(made.gpu.begin(), made.gpu.end(), bytes), "generated screenshot read stale CPU cache");
     ++pngs;
@@ -106,6 +107,7 @@ void read_shot(bool generated, bool owned = false) {
     VkImage made_src = reinterpret_cast<VkImage>(uintptr_t(123));
     uint64_t value = 17;
     int64_t presents = 1;
+    int made_index = 1;
     const char* shots = "private-test";
     /* MADE */
 }

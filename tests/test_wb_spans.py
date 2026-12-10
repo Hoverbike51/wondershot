@@ -15,7 +15,7 @@ test_invalidate_quick.py) with a small harness and checks:
              than the page rule's (it waits no longer than before)
   off        RX_VK_WB_SPANS=0: the page rule, as before (the seam read waits for B's part)
 
-python -I -B tests/test_wb_spans.py [--cxx clang++]
+python -I -B tests/test_wb_spans.py [--cxx g++]
 """
 import argparse
 import os
@@ -41,6 +41,7 @@ HARNESS = r'''
 #include <cstring>
 #include <mutex>
 #include <map>
+#include <memory>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -204,7 +205,7 @@ CASES = (("seam", {}), ("own", {}), ("base", {}), ("full", {}), ("samepart", {})
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--cxx", default="clang++")
+    parser.add_argument("--cxx", default="g++")
     parser.add_argument("--source", type=Path, default=ROOT)
     args = parser.parse_args()
     memory = (args.source / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")

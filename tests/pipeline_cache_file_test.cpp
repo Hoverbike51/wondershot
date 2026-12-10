@@ -20,7 +20,7 @@ static void cleanup_cases(const std::filesystem::path& parent, int& checks) {
     const auto malformed=seed("longshot_vk_pipelines_play_x.bin.tmp-abcdef",true);
     const auto suffix=seed("longshot_vk_pipelines.bin.tmp-not-temporary",true);
     const auto published=seed("longshot_vk_pipelines.bin",true);
-    const auto directory=root/"longshot_vk_pipelines.bin.tmp-44-3";CHECK(fs::create_directory(directory));fs::last_write_time(directory,old);
+    const auto directory=root/"longshot_vk_pipelines.bin.tmp-44-3";CHECK(fs::create_directory(directory));
     const auto target=seed("target",true), hard=root/"longshot_vk_pipelines.bin.tmp-a1B2c3";
     fs::create_hard_link(target,hard);
 #ifndef _WIN32
@@ -36,8 +36,11 @@ static void cleanup_cases(const std::filesystem::path& parent, int& checks) {
     const auto bytes=published.u8string();const std::string destination(reinterpret_cast<const char*>(bytes.data()),bytes.size());
     auto writer=mkwvk::PipelineCacheFile::writable(destination,128);CHECK(!writer.empty());
     fs::path live;for(const auto& entry:fs::directory_iterator(root))if(!before.count(entry.path()))live=entry.path();
-    CHECK(!live.empty());fs::last_write_time(live,old);
-    CHECK(mkwvk::PipelineCacheFile::cleanup_temporaries(folder)==0&&fs::exists(live));
+    CHECK(!live.empty());
+    // A zero age threshold makes both the new file and live writer eligible
+    // by age without trying to open the writer's exclusively held handle.
+    CHECK(mkwvk::PipelineCacheFile::cleanup_temporaries(folder,0)==1);
+    CHECK(!fs::exists(young)&&fs::exists(live)&&fs::exists(directory));
     memset(writer.data(),42,128);CHECK(writer.publish(64));
     CHECK(!fs::exists(live)&&fs::file_size(published)==64);
     CHECK(fs::last_write_time(published)>old+std::chrono::hours(24));

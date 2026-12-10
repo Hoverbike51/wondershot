@@ -1,5 +1,7 @@
 """tests/run_all.py --list, --junit, --exact, the default substring names and --shard (CircleCI's splitter uses them)."""
 import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,9 +12,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ONE = "tests/test_utf8_paths.py"
 
 
-def run_all(*args):
+def run_all(*args, root=ROOT):
     return subprocess.run([sys.executable, "-I", "-B", "tests/run_all.py", *args],
-                          cwd=ROOT, capture_output=True, text=True, timeout=300)
+                          cwd=root, capture_output=True, text=True, timeout=300)
 
 
 def listed(*args):
@@ -30,13 +32,20 @@ class RunAllJUnit(unittest.TestCase):
 
     def test_junit_file_written(self):
         with tempfile.TemporaryDirectory() as td:
-            junit = os.path.join(td, "sub", "junit.xml")
-            r = run_all("--exact", ONE, "--junit", junit)
+            root = Path(td)
+            (root / "tests").mkdir()
+            (root / "nx2").mkdir()
+            for name in ("run_all.py", "compiler_command.py"):
+                shutil.copy(Path(ROOT) / "tests" / name, root / "tests" / name)
+            probe = "tests/test_probe.py"
+            (root / probe).write_text("print('passed probe')\n", encoding="utf-8")
+            junit = root / "sub" / "junit.xml"
+            r = run_all("--exact", probe, "--junit", str(junit), root=root)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             root = ET.parse(junit).getroot()
             cases = root.findall(".//testcase")
-            self.assertEqual([c.get("name") for c in cases], [ONE])
-            self.assertEqual(cases[0].get("file"), ONE)
+            self.assertEqual([c.get("name") for c in cases], [probe])
+            self.assertEqual(cases[0].get("file"), probe)
 
     def test_exact_selects_whole_path_only(self):
         r, lines = listed("--exact", ONE)

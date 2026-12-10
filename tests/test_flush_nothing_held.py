@@ -46,8 +46,13 @@ def main():
     if not plock < ppush < praised:
         raise SystemExit("part_submit: a held part must be in the list, under dev.present_mu, before it is said to be")
     wait = body(replay, "static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {")
-    if not 0 <= wait.find("wait_seq_submitted(seq);") < wait.find("queue_flush_for("):
+    submit_wait = wait.find("if (!wait_seq_submitted(seq, timeout_ns))")
+    flush = wait.find("queue_flush_for(")
+    if not 0 <= submit_wait < flush:
         raise SystemExit("wait_rec_seq flushes before the recorder has made its recording's submit: a held part not in the list")
+    timed_out = wait[submit_wait:flush]
+    if "wait_rec_result = VK_TIMEOUT;" not in timed_out or "return;" not in timed_out:
+        raise SystemExit("wait_rec_seq flushes even when the recorder did not submit in time")
     lock, push, raised = (submit.index(x) for x in ("std::lock_guard lk(dev.present_mu);", "pend.cbs.push_back(cb[i]);", up))
     mapped = submit.index("if (seq) map_recording();", raised)
     if not lock < push < raised < mapped:

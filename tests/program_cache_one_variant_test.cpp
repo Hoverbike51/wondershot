@@ -107,7 +107,9 @@ constexpr uint32_t kCompressedKind = 16;
 // (the shader store, gpu/vk/spirv_pack.h, as vk_progcache.cpp has it: on when the runner names a folder for it, a second
 // argument. Each stage's SPIR-V is then a reference to it, and every read takes it from there)
 #include "../gpu/vk/spirv_pack.h"
-spirv_pack::Store store;
+// Match the renderer's process-lifetime store. Destroying a static Store after its thread-local
+// read handle has already been destroyed double-closes that handle on process exit.
+spirv_pack::Store& store = *new spirv_pack::Store;
 bool store_on = false;
 constexpr uint64_t kStoreWords = 1ull << 63;
 constexpr int64_t kInStore = 1ll << 62;
@@ -186,7 +188,7 @@ int main(int argc, char** argv) {
         store_on = true;
     }
     // (with the store, the code is read from it and not from the file: bytes_read counts the file's reads alone)
-    disk_in = disk_out = std::tmpfile();
+    disk_in = disk_out = std::fopen("fixture-cache.bin", "w+b");
     CHECK(disk_in);
     // key 7: twelve variants. Two fit a texture of type 4 (the first of them in the file is the one taken); one has a head past
     // what is read of it at first (700 answers) and one is cut short in the file
@@ -291,7 +293,7 @@ int main(int argc, char** argv) {
         std::vector<std::unique_ptr<Program>> v;
         program_cache_load(15, v);
         CHECK(v.size() == 1 && !v[0]->stages[0].module);
-        std::FILE* cut = std::tmpfile();
+        std::FILE* cut = std::fopen("fixture-truncated-cache.bin", "w+b");
         CHECK(cut);
         std::FILE* was = disk_in;
         disk_in = cut;   // (an empty file in its place)
@@ -314,6 +316,7 @@ int main(int argc, char** argv) {
         const std::unique_ptr<Program> light = program_cache_read_light(disk_in, &disk_mu, 21, rec);
         CHECK(light && light->workgroup[2] == 600 && light->code_words && !light->stages[0].module && bytes_read > before);
     }
+    if (store_on) store.close();
     std::printf("modules %u, bytes read at the load %zu of %zu\n", load_modules, load_bytes, file_bytes);
     return 0;
 }

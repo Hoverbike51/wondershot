@@ -282,6 +282,7 @@ typedef struct { char *name; int enabled; } Synced;
 static Synced *synced;   /* the Mods tab's order and switches when the list was last read or written: what differs is this run's change */
 static int nsynced;
 static int list_bad, unsaved;           /* mods.json is not a list; the last change could not be written: the Mods tab says so (mod_text) */
+static char beside_state_path[MAX_PATH];  /* mods.json beside the game, without a separate user folder */
 static char old_state_path[MAX_PATH];   /* longshot_mods.txt in the game folder: the list of builds before mods.json */
 static char state_note[MAX_PATH];       /* modcache/mods_json.txt: where the list is, for the build (note_state_file) */
 
@@ -339,6 +340,7 @@ static void state_file(const char *game_dir) {
     const char *options = hos_options_file(), *sep = options[0] ? last_sep(options) : NULL;
     const int n = sep ? snprintf(state_path, sizeof state_path, "%.*smods.json", (int)(sep + 1 - options), options) : -1;
     if (n < 0 || n >= (int)sizeof state_path) snprintf(state_path, sizeof state_path, "%smods.json", game_dir);
+    snprintf(beside_state_path, sizeof beside_state_path, "%smods.json", game_dir);
     snprintf(old_state_path, sizeof old_state_path, "%slongshot_mods.txt", game_dir);
     snprintf(state_note, sizeof state_note, "%smodcache/mods_json.txt", game_dir);
 }
@@ -385,12 +387,11 @@ static int mod_id(const char *name, char *out, size_t cap) {
    modcache/mods_json.txt holds its path, and is taken away when the list is beside the game or not there at all. With or
    without mods, once the list exists: a build may come after mods are added. A run with a settings file of its own (HOS_OPTIONS_FILE: a test, a script) leaves the note
    as it is, as it leaves the player's settings */
-static void note_state_file(const char *game_dir) {
+static void note_state_file(void) {
     const char *own = getenv("HOS_OPTIONS_FILE");
     if (own && own[0]) return;
-    char beside[MAX_PATH], path[MAX_PATH + 2];
-    snprintf(beside, sizeof beside, "%smods.json", game_dir);
-    if (same_path(beside, state_path) || !mods_list_utf8(state_path)) {   /* (the note is UTF-8, as the game's paths are) */
+    char path[MAX_PATH + 2];
+    if (same_path(beside_state_path, state_path) || !mods_list_utf8(state_path)) {   /* (the note is UTF-8, as the game's paths are) */
         remove(state_note);
         return;
     }
@@ -610,6 +611,7 @@ static int write_state(void) {
     const int ok = text && write_file(state_path, text, len);
     free(text);
     if (ok) {
+        note_state_file();  /* first save may have created the list after initialization */
         sync_tab();
         list_bad = unsaved = 0;
         return 1;
@@ -877,7 +879,7 @@ void hos_mods_init(const char *image_path) {
     state_file(game_dir);
     snprintf(cache_dir, sizeof cache_dir, "%smodcache/", game_dir);
     carry_state(game_dir);
-    note_state_file(game_dir);   /* (with or without mods: the build reads it) */
+    note_state_file();   /* (with or without mods: the build reads it) */
     if (GetFileAttributesA(root_dir) == INVALID_FILE_ATTRIBUTES) return;
     find_mods(root_dir, "", 0);
     if (!nmods) {

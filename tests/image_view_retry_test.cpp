@@ -1,6 +1,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -15,8 +16,8 @@
 namespace fixture {
 void require(bool ok, const char* why) { if (!ok) { fprintf(stderr, "FAIL: %s\n", why); std::exit(1); } }
 /* FORMATS */
-enum { NVN_TEXTURE_SWIZZLE_R, NVN_TEXTURE_SWIZZLE_G, NVN_TEXTURE_SWIZZLE_B, NVN_TEXTURE_SWIZZLE_A,
-       NVN_TEXTURE_SWIZZLE_ZERO, NVN_TEXTURE_SWIZZLE_ONE };
+constexpr unsigned NVN_TEXTURE_SWIZZLE_R=0, NVN_TEXTURE_SWIZZLE_G=1, NVN_TEXTURE_SWIZZLE_B=2,
+                   NVN_TEXTURE_SWIZZLE_A=3, NVN_TEXTURE_SWIZZLE_ZERO=4, NVN_TEXTURE_SWIZZLE_ONE=5;
 bool fail_commit = false;
 struct ViewMap : std::unordered_map<uint64_t, VkImageView> {
     auto emplace(uint64_t key, VkImageView view) {
@@ -40,7 +41,11 @@ struct nvn_view {
     uint32_t base_level=0, nlevels=0, min_layer=0, nlayers=0; unsigned swz[4]{0,1,2,3};
 };
 enum class ViewUse { Sample, Attachment, Storage };
-struct { VkDevice device{}; bool view_2d_of_3d=true; } dev;
+struct {
+    VkDevice device{};
+    bool view_2d_of_3d=true;
+    struct { bool bc_array_no_cube=false; } policy;
+} dev;
 uint64_t frame_no=1;
 uint64_t mix(uint64_t a, uint64_t b) { return (a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2))); }
 int view_nvn_format(const nvn_tex* t, const nvn_view*) { return t->d.format; }
