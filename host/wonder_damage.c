@@ -140,6 +140,24 @@ static uint64_t wd_context(Ctx *c, uint64_t node) {
     return ai ? recomp_load64(c, ai + 8) : 0;
 }
 
+/* A newly recorded checkpoint pass (SetRetryPointPassInfo).
+   Its AI inputs are PlayerNo at +0x20 and PlayerCharaType at +0x28;
+   the low two bits on both input pointers are engine tags. */
+void hos_wonder_checkpoint(Ctx *c, uint64_t node) {
+    if (wd_mode() != WD_TWO_HITS || !node) return;
+    const uint64_t player_no = recomp_load64(c, node + 0x20) & ~3ULL;
+    const uint64_t char_type = recomp_load64(c, node + 0x28) & ~3ULL;
+    if (!player_no || !char_type) return;
+    const uint32_t n = (uint32_t)recomp_load32(c, player_no) & 0xff;
+    if (n >= WD_PLAYERS || !wd_character((uint32_t)recomp_load32(c, char_type))) return;
+    AcquireSRWLockExclusive(&wd_lock);
+    const int healed = wd_players[n].hurt;
+    if (healed) wd_heal(&wd_players[n]);
+    ReleaseSRWLockExclusive(&wd_lock);
+    hos_log("damage: player %u reached a checkpoint: %s", n + 1,
+            healed ? "full again" : "already full");
+}
+
 /* An item's node about to send it (both of the nodes that do) */
 void hos_wonder_item_send(Ctx *c, uint64_t node) {
     if (wd_mode() != WD_TWO_HITS) return;

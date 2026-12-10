@@ -698,8 +698,15 @@ WONDER_DAMAGE_NODE_SIG = ("L_809d85e4:;\n"
                           "    { uint64_t _a=c->x[31], _b=40ULL; uint64_t _r=_a+_b; c->x[22]=_r; }\n")
 WONDER_DAMAGE_STATE_SIG = ("L_80dd8428:;\n"
                            "    c->x[25]=g_module_base + 0x80dd8000ULL + (int64_t)46505984;\n")
-# (function, the label the call goes after (None: the function's start), the code that must be there, the call)
+# SetRetryPointPassInfo binds PlayerNo / PlayerCharaType. The guest inserts a flag pass only once;
+# its insertion call returns true on a new pass, not when this checkpoint was already recorded.
+WONDER_CHECKPOINT_COMMIT = "c->x[30] = 0x81671958ULL; f_810a31e0(c);\n"
+WONDER_CHECKPOINT_SIG = ("    c->x[1]=recomp_load64(c,c->x[8] + 264);\n" +
+                         WONDER_CHECKPOINT_COMMIT + "L_81671958:;\n")
+# (function, the anchor the call goes after (None: the function's start), the code that must be there, the call)
 WONDER_DAMAGE_SITES = (
+    (0x81671900, WONDER_CHECKPOINT_COMMIT, WONDER_CHECKPOINT_SIG,
+     "if (c->x[0] & 1) hos_wonder_checkpoint(c, c->x[19]);"),
     (0x80434490, None, "L_80435918:;\n" + WONDER_DAMAGE_COST,
      "hos_wonder_damage_tick(c, c->x[0], g_module_base + 0x83b22fa0ULL);"),
     (0x80434490, "L_80435918:;\n", "L_80435918:;\n" + WONDER_DAMAGE_COST, "hos_wonder_damage_hit(c, c->x[19]);"),
@@ -714,6 +721,7 @@ WONDER_DAMAGE_SITES = (
 WONDER_DAMAGE_DECL = ("extern void hos_wonder_damage_tick(Ctx *, uint64_t, uint64_t);\n"
                       "extern void hos_wonder_damage_hit(Ctx *, uint64_t);\n"
                       "extern void hos_wonder_damage_reset(Ctx *, uint64_t);\n"
+                      "extern void hos_wonder_checkpoint(Ctx *, uint64_t);\n"
                       "extern void hos_wonder_item_send(Ctx *, uint64_t);\n"
                       "extern void hos_wonder_pickup_node(Ctx *, uint64_t, uint32_t, uint64_t);\n"
                       "extern void hos_wonder_pickup_state(Ctx *, uint64_t, uint64_t);\n")

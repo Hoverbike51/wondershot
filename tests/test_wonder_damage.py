@@ -353,6 +353,40 @@ int main(void) {
     receive(0, 0, id, "ItemKinoko");
     assert(!is_hurt(0) && !reserve);
     respawn_pickups();
+    /* The checkpoint has its own engine event, not an item message. Test tagged AI inputs,
+       eligible characters, nonzero player slot, reserve, and the first eligible hit after healing. */
+    put64(ITEM_NODE + 0x20, ITEM_CONTEXT + 1);
+    put64(ITEM_NODE + 0x28, ITEM_CONTEXT + 6);
+    put32(ITEM_CONTEXT, 0x101);
+    for (uint32_t type = 0; type < 16; type++) {
+        option = WD_TWO_HITS, online = 0;
+        put32(ITEM_CONTEXT + 4, type);
+        hurt(0), hurt(1);
+        wd_players[1].recovery = 13.0f;
+        reserve = "ItemDrillSuit";
+        hos_wonder_checkpoint(&ctx, ITEM_NODE);
+        assert(is_hurt(0) && is_hurt(1) == !wd_character(type));
+        assert(wd_players[1].recovery == 13.0f && !strcmp(reserve, "ItemDrillSuit"));
+        if (wd_character(type)) {
+            wd_players[1].recovery = 0;
+            WdHit next = type == 7 ? (WdHit){0, WD_ONLY_EFFECT, -1, -1} :
+                                     (WdHit){0, WD_KNOCKBACK_SMALL, -1, 1};
+            assert(wd_hit(&wd_players[1], WD_TWO_HITS, wd_character(type), 1, &next) == WD_HURT);
+        }
+    }
+    put32(ITEM_CONTEXT + 4, 7);
+    for (int i = 0; i < 3; i++) {
+        option = i == 0 ? WD_ONE_HIT : i == 1 ? WD_OFF : WD_TWO_HITS;
+        online = i == 2;
+        wd_dirty = 0;
+        hurt(1);
+        hos_wonder_checkpoint(&ctx, ITEM_NODE);
+        assert(is_hurt(1));
+    }
+    option = WD_TWO_HITS, online = 0;
+    put32(ITEM_CONTEXT, 12);
+    hos_wonder_checkpoint(&ctx, ITEM_NODE);
+    assert(is_hurt(1));
     puts("ok");
     return 0;
 }
@@ -398,6 +432,8 @@ class LiftPatch(unittest.TestCase):
         # a pickup is seen before the receiver gets to the reserve
         self.assertIn('L_809d85e4:;\n    hos_wonder_pickup_node(c, c->x[19], (uint32_t)c->x[25], c->x[20]);\n', out)
         self.assertIn('L_80dd8428:;\n    hos_wonder_pickup_state(c, c->x[19], c->x[20]);\n', out)
+        self.assertIn(P.WONDER_CHECKPOINT_COMMIT +
+                      '    if (c->x[0] & 1) hos_wonder_checkpoint(c, c->x[19]);\nL_81671958:;\n', out)
         self.assertEqual(out.count(P.WONDER_DAMAGE_DECL), 1)
         # the hit is looked at before the game reads its cost
         self.assertIn('L_80435918:;\n    hos_wonder_damage_hit(c, c->x[19]);\n' + P.WONDER_DAMAGE_COST, out)
