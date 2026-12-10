@@ -99,6 +99,29 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(staging.is_symlink() and actual.is_dir())
         self.assertEqual(self.image.read_bytes(), DATA)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux orphans and uid checks")
+    def test_success_prunes_old_linux_downloads_but_not_recent_or_unknown_files(self):
+        def download(suffix, stale=True, extra=False):
+            stage = self.folder / (".wondershot-" + suffix)
+            stage.mkdir()
+            file = stage / app.ASSET
+            file.write_bytes(DATA)
+            if extra:
+                (stage / "notes.txt").write_text("keep")
+            if stale:
+                os.utime(file, (1, 1))
+                os.utime(stage, (1, 1))
+            return stage
+
+        old = download("oldcopy_")
+        recent = download("newcopy_", stale=False)
+        with_notes = download("keepnote", extra=True)
+        with patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(DATA)):
+            app.install(self.image, app.latest([release()], OLD))
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.is_dir() and (with_notes / "notes.txt").is_file())
+        self.assertEqual(self.image.read_bytes(), DATA)
+
     def test_replace_and_restart_once(self):
         env = {"APPIMAGE": str(self.image), "APPDIR": "old"}
         with patch.dict(os.environ, env), patch.object(os, "getuid", return_value=self.image.stat().st_uid, create=True), \

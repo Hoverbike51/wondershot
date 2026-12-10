@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import stat
+import time
 import sys
 import tempfile
 import urllib.request
@@ -41,6 +43,37 @@ def latest(releases, have):
     return best
 
 
+def prune_old_downloads(parent, now=None):
+    """Remove orphaned Linux downloads, not portable AppImages or unrelated files."""
+    if not sys.platform.startswith("linux"):
+        return
+    now = time.time() if now is None else now
+    uid = os.getuid()
+    for stage in parent.iterdir():
+        if not re.fullmatch(r"\.wondershot-[a-z0-9_]{8}", stage.name):
+            continue
+        try:
+            folder = stage.lstat()
+            if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != uid or now - folder.st_mtime < 86400:
+                continue
+            image = stage / ASSET
+            if list(stage.iterdir()) != [image]:
+                continue
+            info = image.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or now - info.st_mtime < 86400:
+                continue
+            with os.fdopen(os.open(image, os.O_RDONLY | os.O_NOFOLLOW), "rb") as archive:
+                if not os.path.samestat(info, os.fstat(archive.fileno())):
+                    continue
+                if archive.read(11) != b"\x7fELF\x02\x01\x01\x00AI\x02":
+                    continue
+            if os.path.samestat(folder, stage.lstat()) and os.path.samestat(info, image.lstat()):
+                image.unlink()
+                stage.rmdir()
+        except OSError:
+            pass
+
+
 def install(image, update, progress=lambda percent: None):
     """Replace the AppImage with a verified download. progress gets each new whole percentage of it; raising there cancels."""
     tag, url, size, digest = update
@@ -71,6 +104,8 @@ def install(image, update, progress=lambda percent: None):
             raise ValueError("Another process updated the AppImage")
         os.replace(candidate, image)
 
+    with contextlib.suppress(OSError):
+        prune_old_downloads(image.parent)
     # This updater uses a temporary directory, but users may share a folder
     # with the Windows Builder. Remove its old staging root only if empty.
     with contextlib.suppress(OSError):

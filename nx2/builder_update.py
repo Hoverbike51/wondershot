@@ -3,6 +3,8 @@ import argparse
 import ctypes
 import filecmp
 import os
+import re
+import stat
 from pathlib import Path
 import shutil
 import subprocess
@@ -113,6 +115,89 @@ def replace_with_retry(source, target):
             time.sleep(0.2 * (attempt + 1))
 
 
+def _plain(path, directory=False):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    return kind(info.st_mode) and not (getattr(info, "st_file_attributes", 0)
+                                      & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _staged_files(folder):
+    """List only ordinary package entries; do not walk junctions or symbolic links."""
+    files, dirs = set(), set()
+    stack = [folder]
+    while stack:
+        parent = stack.pop()
+        for item in parent.iterdir():
+            rel = item.relative_to(folder).as_posix()
+            if _plain(item):
+                files.add(rel)
+            elif _plain(item, directory=True):
+                dirs.add(rel)
+                stack.append(item)
+            else:
+                raise ValueError('Unexpected entry in update download.')
+    return files, dirs
+
+
+def prune_old_downloads(source, target, in_use=lambda folder: False, now=None):
+    """Discard only older, idle stock packages in this Builder's staging directory."""
+    root = source.parent
+    expected_root = target.parent
+    if expected_root.name.casefold() != 'wondershotbuilder-updates':
+        expected_root /= 'WondershotBuilder-updates'
+    if root != expected_root or not _plain(root, directory=True):
+        return
+    current = wonder.builder_release(str(source))
+    if not wonder.BUILDER_TAG.fullmatch(current):
+        return
+    files, dirs = _staged_files(source)
+    extras = {'builder_update_target.txt', 'builder-update.log'}
+    now = time.time() if now is None else now
+    for folder in root.iterdir():
+        match = re.fullmatch(r'(.+)-[a-z0-9_]{8}', folder.name)
+        if folder in (source, target) or not match:
+            continue
+        version = match[1]
+        if not wonder.BUILDER_TAG.fullmatch(version) or not wonder.newer(current, version):
+            continue
+        try:
+            if not _plain(folder, directory=True) or in_use(folder):
+                continue
+            marker = folder / 'builder_update_target.txt'
+            if marker.exists():
+                if not _plain(marker) or Path(marker.read_text(encoding='utf-8')).resolve() != target:
+                    continue
+            elif now - folder.stat().st_mtime < 600:
+                # A different old Builder may be between unpacking and starting its installer.
+                continue
+            present, subdirs = _staged_files(folder)
+            required = {'WondershotBuilder.exe', 'WondershotBuilder.dll', 'builder_version.txt', 'tools/version.txt',
+                        'tools/python/python.exe', 'tools/nx2/make_wonder.py'}
+            if not required <= present or not present <= files | extras or not subdirs <= dirs:
+                continue
+            if (wonder.builder_release(str(folder)) == version
+                    and wonder.installed_version(str(folder / 'tools')) == version):
+                shutil.rmtree(folder)
+        except (OSError, ValueError):
+            pass  # Locked, modified or unfamiliar copies are not safe to clear.
+
+
+def _builder_processes(root):
+    """Use Windows executable paths, not process names, to find any live staged Builder."""
+    import json
+    shell = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    result = subprocess.run([str(shell), '-NoProfile', '-NonInteractive', '-Command',
+                            '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); '
+                            '@(Get-Process -Name WondershotBuilder,python,pythonw,wonder -ErrorAction SilentlyContinue | '
+                            'ForEach-Object { $_.Path } | Where-Object { $_ }) | ConvertTo-Json -Compress'],
+                            creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True, text=True,
+                            encoding='utf-8', errors='strict', check=True, timeout=10)
+    values = json.loads(result.stdout) if result.stdout.strip() else []
+    return [p for s in (values if isinstance(values, list) else [values])
+            if s and root in (p := Path(s).resolve()).parents]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', required=True)
@@ -138,6 +223,11 @@ def main():
                 except OSError:
                     pass
                 viewer.stdin = None
+        try:
+            active = _builder_processes(source.parent)
+            prune_old_downloads(source, target, lambda folder: any(folder in path.parents for path in active))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass  # A cleanup problem must not prevent the updated Builder from reopening.
         # The reopened Builder removes this temporary download after we exit.
         (source / 'builder_update_target.txt').write_text(str(target), encoding='utf-8')
         subprocess.Popen([str(exe), '--cleanup-builder-update', str(source), str(os.getpid())], cwd=target)

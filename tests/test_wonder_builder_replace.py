@@ -94,6 +94,31 @@ class BuilderReplaceTests(unittest.TestCase):
                 updater.replace_files(self.source, target)
         self.assertEqual((self.target / 'WondershotBuilder.exe').read_bytes(), before['WondershotBuilder.exe'])
 
+    def test_prunes_old_stock_downloads_and_protects_other_folders(self):
+        import shutil
+        def fixture(tag, suffix):
+            item = self.source.parent / f'{tag}-{suffix}'
+            shutil.copytree(self.source, item)
+            for file in ('builder_version.txt', 'tools/version.txt'):
+                (item / file).write_text(tag, encoding='utf-8')
+            os.utime(item, (10, 10))
+            return item
+
+        stale = fixture(OLD, 'abcdef01')
+        done = fixture(OLD, 'abcdef02')
+        (done / 'builder_update_target.txt').write_text(str(self.target), encoding='utf-8')
+        active = fixture(OLD, 'abcdef03')
+        personal = fixture(OLD, 'abcdef04')
+        (personal / 'settings.json').write_text('keep these settings')
+        foreign = fixture(OLD, 'abcdef05')
+        (foreign / 'builder_update_target.txt').write_text(str(self.base / 'Other Builder'), encoding='utf-8')
+        waiting = fixture(OLD, 'abcdef06')
+        os.utime(waiting, (950, 950))
+        newer = fixture('v0.1.1-alpha.35', 'abcdef07')
+        updater.prune_old_downloads(self.source, self.target, lambda f: f == active, now=1000)
+        self.assertFalse(stale.exists() or done.exists())
+        self.assertTrue(all(f.exists() for f in (self.target, self.source, active, personal, foreign, waiting, newer)))
+
     @unittest.skipUnless(os.name == 'nt', 'Windows process handles')
     def test_waits_for_specific_process_to_exit(self):
         with subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(0.2)']) as child:
